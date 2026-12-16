@@ -18,12 +18,29 @@ output "breakglass_role_arn" {
   value       = aws_iam_role.breakglass.arn
 }
 
+output "inject_document_name" {
+  description = "The SSM document that sends the requests of a canary sweep from the node (decision I1)."
+  value       = aws_ssm_document.inject.name
+}
+
+output "injector_role_arn" {
+  description = "ARN of project49-rl-injector."
+  value       = aws_iam_role.injector.arn
+}
+
 output "aws_config_snippet" {
-  description = "Add this block to ~/.aws/config (owner): terraform output -raw aws_config_snippet"
+  description = "Add these blocks to ~/.aws/config (owner): terraform output -raw aws_config_snippet"
   value = join("\n", compact([
     "[profile ${local.breakglass_name}]",
     "role_arn = ${aws_iam_role.breakglass.arn}",
     "source_profile = ${var.aws_config_source_profile}",
+    "region = ${var.region}",
+    "output = json",
+    var.aws_config_ca_bundle == "" ? "" : "ca_bundle = ${var.aws_config_ca_bundle}",
+    "",
+    "[profile ${local.injector_name}]",
+    "role_arn = ${aws_iam_role.injector.arn}",
+    "source_profile = ${var.aws_config_injector_source_profile}",
     "region = ${var.region}",
     "output = json",
     var.aws_config_ca_bundle == "" ? "" : "ca_bundle = ${var.aws_config_ca_bundle}",

@@ -3,6 +3,7 @@
 #   tool_fault.tf  the test hook /rl/drill/tool-fault (decision L1)
 #   quarantine.tf  the managed policy rl-quarantine (decision Q1)
 #   breakglass.tf  the role rl-breakglass, which may attach and detach only rl-quarantine on the agent role
+#   inject.tf      the SSM document project49-rl-inject and the role project49-rl-injector (decision I1)
 #
 # Roles of earlier briefs (rl-operator, the live tool's role, rl-agent, the apply roles) are not
 # changed here: Brief 6 and 7 keep one inline policy per role in bootstrap/policies/ and manage every

@@ -3,6 +3,11 @@
 # and never the read-only identity that Claude uses.
 breakglass_principal_arns = ["arn:aws:iam::<ACCOUNT_ID>:user/<your-admin-user>"]
 
+# Who may assume project49-rl-injector (decision I1): your own IAM user, the one that runs the Brief 3
+# drills, and the profile name of its credentials in ~/.aws/config.
+injector_principal_arns            = ["arn:aws:iam::<ACCOUNT_ID>:user/<your-user>"]
+aws_config_injector_source_profile = "<your user profile>"
+
 # Optional: written into the printed ~/.aws/config snippet, needed behind a TLS-inspecting proxy.
 # aws_config_ca_bundle = "C:\\path\\to\\windows-roots.pem"
 

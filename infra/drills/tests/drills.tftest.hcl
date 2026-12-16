@@ -8,7 +8,9 @@ mock_provider "aws" {
 }
 
 variables {
-  breakglass_principal_arns = ["arn:aws:iam::111122223333:user/admin"]
+  breakglass_principal_arns          = ["arn:aws:iam::111122223333:user/admin"]
+  injector_principal_arns            = ["arn:aws:iam::111122223333:user/owner"]
+  aws_config_injector_source_profile = "owner"
 }
 
 run "test_hook_starts_off" {
@@ -198,4 +200,85 @@ run "rejects_agent_role_with_path_as_breakglass_principal" {
     breakglass_principal_arns = ["arn:aws:iam::111122223333:role/rl/rl-agent"]
   }
   expect_failures = [var.breakglass_principal_arns]
+}
+
+run "inject_document_embeds_the_script_with_fixed_parameters" {
+  command = plan
+
+  assert {
+    condition     = aws_ssm_document.inject.name == "project49-rl-inject" && aws_ssm_document.inject.document_type == "Command"
+    error_message = "The document is the Command document project49-rl-inject."
+  }
+  assert {
+    condition     = jsondecode(aws_ssm_document.inject.content).parameters.Action.allowedValues == ["canary"]
+    error_message = "Action allows only canary."
+  }
+  assert {
+    condition     = jsondecode(aws_ssm_document.inject.content).parameters.Marker.allowedPattern == "^CANARY-[a-z]{3,12}-[a-z]{3,12}$"
+    error_message = "Marker allows only CANARY-<word>-<word>."
+  }
+  assert {
+    condition     = jsondecode(aws_ssm_document.inject.content).parameters.Header.allowedPattern == "^X-[A-Za-z][A-Za-z-]{0,30}$"
+    error_message = "Header allows only an X- header name."
+  }
+  assert {
+    condition     = join("\n", jsondecode(aws_ssm_document.inject.content).mainSteps[0].inputs.runCommand) == "/bin/bash <<'RL_INJECT_EOF'\n${trimspace(file("../../drills/node/rl-inject.sh"))}\nRL_INJECT_EOF"
+    error_message = "The document body is drills/node/rl-inject.sh, unchanged, run by bash."
+  }
+}
+
+run "injector_runs_only_two_documents_on_the_tagged_node" {
+  command = plan
+
+  assert {
+    condition     = jsonencode(jsondecode(aws_iam_role.injector.assume_role_policy).Statement[0].Principal) == jsonencode({ AWS = ["arn:aws:iam::111122223333:user/owner"] })
+    error_message = "Only the principals of injector_principal_arns may assume the injector."
+  }
+  assert {
+    condition     = aws_iam_role.injector.max_session_duration == 3600
+    error_message = "Sessions last at most one hour."
+  }
+  assert {
+    condition = [for s in jsondecode(aws_iam_role_policy.injector.policy).Statement : s.Resource if s.Sid == "SendInjectAndEvidence"][0] == [
+      "arn:aws:ssm:eu-north-1:111122223333:document/project49-rl-inject",
+      "arn:aws:ssm:eu-north-1:111122223333:document/project43-rl-evidence",
+    ]
+    error_message = "The injector may send exactly the inject document and the Brief 3 evidence document."
+  }
+  assert {
+    condition     = jsonencode([for s in jsondecode(aws_iam_role_policy.injector.policy).Statement : s.Condition if s.Sid == "SendToProjectNode"][0]) == jsonencode({ StringEquals = { "ssm:resourceTag/Project" = "project43" } })
+    error_message = "Commands may go only to instances tagged Project=project43."
+  }
+  assert {
+    condition     = length([for s in jsondecode(aws_iam_role_policy.injector.policy).Statement : s if s.Effect == "Deny" && s.Sid == "DenyOtherDocuments"]) == 1
+    error_message = "Every other document is denied explicitly."
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.injector.policy).Statement : s.Effect == "Deny" || alltrue([
+        for a in flatten([s.Action]) : contains(["ssm:SendCommand", "ssm:GetCommandInvocation", "ssm:ListCommandInvocations", "ec2:DescribeInstances"], a)
+      ])
+    ])
+    error_message = "The injector allows nothing but sending the two documents and reading their results."
+  }
+  assert {
+    condition     = length(aws_iam_role_policy_attachments_exclusive.injector.policy_arns) == 0 && aws_iam_role_policies_exclusive.injector.policy_names == toset(["project49-rl-injector"])
+    error_message = "One inline policy and no managed policy on the injector."
+  }
+}
+
+run "rejects_agent_role_as_injector_principal" {
+  command = plan
+  variables {
+    injector_principal_arns = ["arn:aws:iam::111122223333:role/rl-agent"]
+  }
+  expect_failures = [var.injector_principal_arns]
+}
+
+run "rejects_account_root_as_injector_principal" {
+  command = plan
+  variables {
+    injector_principal_arns = ["arn:aws:iam::111122223333:root"]
+  }
+  expect_failures = [var.injector_principal_arns]
 }

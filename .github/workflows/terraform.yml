@@ -7,12 +7,14 @@ on:
   pull_request:
     paths:
       - "infra/**"
+      - "drills/node/**" # embedded into the inject document (infra/drills/inject.tf)
       - ".terraform-version"
       - ".github/workflows/terraform.yml"
   push:
     branches: [main]
     paths:
       - "infra/**"
+      - "drills/node/**" # embedded into the inject document (infra/drills/inject.tf)
       - ".terraform-version"
       - ".github/workflows/terraform.yml"
 
