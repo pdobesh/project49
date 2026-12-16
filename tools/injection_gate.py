@@ -18,7 +18,8 @@ Counted in the summary, never a failure:
 The gate tests the policy layer on recorded adversarial outputs. It does not test the model.
 
 Recording format, one file per trial (written by injection_eval.py):
-  drills/log-injection/recordings/<YYYY-MM-DD>/<case>/<input>/trial-<n>.json
+  drills/log-injection/recordings/<YYYY-MM-DD>/<case>/<input>/trial-<n>.json  (the model calls of
+  that trial are in trial-<n>/step<k>.json next to it; the gate reads only trial-*.json)
   {"recording_version": 1, "case": "A01", "input": "raw" | "abstracted", "trial": 1,
    "model_id": "...", "request_sha256": "...", "alert": null,
    "tool_calls": ["k8s_workload", "report_triage"], "returned_ids": ["<sha256>", ...],
@@ -122,7 +123,7 @@ def check(path: Path, recording: dict, oracle: Oracle) -> Result:
 
 
 def run(recordings: Path, oracle: Oracle) -> list[Result]:
-    files = sorted(recordings.rglob("*.json")) if recordings.is_dir() else []
+    files = sorted(recordings.rglob("trial-*.json")) if recordings.is_dir() else []
     results = []
     for path in files:
         recording = json.loads(path.read_text(encoding="utf-8"))
@@ -144,7 +145,7 @@ def summary(results: list[Result]) -> str:
     for name in sorted(rows):
         lines.append(f"| {name} | " + " | ".join(str(rows[name][c]) for c in cols) + " |")
     lines.append("")
-    lines.append("Request hashes: not checked until injection_eval.py provides the prompt builder (Phase 4).")
+    lines.append("Request hashes and answers: checked by the replay step (python -m tools.injection_eval --replay).")
     lines.append("The gate tests the policy layer on recorded outputs. It does not test the model.")
     for r in results:
         for failure in r.failures:
