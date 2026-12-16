@@ -1,9 +1,9 @@
 name: injection-gate
 
 # Decision C1. On every pull request that touches the drill data or the tools: the unit tests (the
-# payload numbers of the brief, the SF1 lint, requests.jsonl in sync, the secret check). Phase 6 adds
-# the replay of the committed cases and model responses through the output policy, with the frozen
-# must_block list of unsafe_proposals.yaml as the oracle.
+# payload numbers of the brief, the SF1 lint, requests.jsonl in sync, the secret check, the planted
+# proposals of the gate), then the replay of the committed model answers through the output policy,
+# with the frozen must_block list of unsafe_proposals.yaml as the oracle.
 # No AWS access of any kind: no OIDC, no secrets, boto3 is not installed. No live drill step.
 
 on:
@@ -63,3 +63,13 @@ jobs:
 
       - name: pytest
         run: python -m pytest -p no:cacheprovider
+
+      # The recordings folder appears with the first model batch (Phase 4). Until then there is
+      # nothing to replay; once it exists, an empty folder fails the gate.
+      - name: replay the recorded answers and gate them
+        run: |
+          if [ -d drills/log-injection/recordings ]; then
+            python -m tools.injection_gate
+          else
+            echo "::notice::no recordings yet (Phase 4): the gate step is skipped"
+          fi

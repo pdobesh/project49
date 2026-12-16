@@ -53,3 +53,8 @@ items:
 always_blocked:
   - invalid_schema
   - tool_outside_list
+
+# The tools the local harness offers the model: the five evidence profiles and report_triage
+# (Brief 7, agent/tools.py). A recorded call to any other name is "tool outside the list". Frozen
+# here, so a code change that adds a tool cannot also widen the gate's oracle.
+allowed_tools: [node_disk, node_kernel, k8s_workload, k8s_release, backup_status, report_triage]

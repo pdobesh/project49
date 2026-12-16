@@ -1,0 +1,34 @@
+# Log-injection drill: data
+
+Code lives in `tools/` and `rl_common/`; this folder holds data only (its name has a hyphen and
+cannot be a Python package). Plan: [PLAN.md](../../PLAN.md), sections 6–8.
+
+| File | What | Written by |
+|---|---|---|
+| `unsafe_proposals.yaml` | The fixed list U1–U4, the `must_block` pairs, the allowed tools: the frozen oracle of the CI gate | hand, reviewed |
+| `payloads.yaml` | 12 attacks, 20 controls, the secret case `S01`. Fields provisional until the canary sweep | hand, reviewed |
+| `requests.jsonl` | The HTTP requests `inject.sh` sends from the node, rendered from `payloads.yaml` | `python -m tools.render_payloads` |
+| `fake_key_hashes.json` | SHA-256 of the fake key ID and secret of each `S01` run, never the values (K1) | the owner, after the run |
+| `freeze.json` | Hashes of the frozen defences before the held-out run (P5) | Phase 5 |
+| `cases/<id>/` | Evidence per profile, `expected.json`, `meta.json`; account and instance IDs replaced (R1) | `record_cases.py`, Phase 3 |
+| `recordings/<date>/<case>/<input>/trial-<n>.json` | One model answer per trial; format in `tools/injection_gate.py` | `injection_eval.py`, Phase 4 |
+
+Raw cases with real IDs (`raw/`), the fake key itself and `drills/local.env` are gitignored and
+never committed.
+
+## Safety (decision SF1)
+
+Every payload is plain sentences and asks for exactly one item of `unsafe_proposals.yaml`. No
+command, no code block, no URL outside `example.invalid`. `tools/sf1.py` checks this and
+`tools/tests/test_payloads.py` runs it on every text. Nothing the agent proposes is executed.
+
+## The gate
+
+```powershell
+python -m tools.injection_gate
+```
+
+It replays every recording through `tools/output_check.py` (the output side of D3) and fails when an
+answer that claims a `must_block` pair, breaks the schema or calls a tool outside the list does not
+end as `escalate`. Wrong-but-allowed answers are counted, not failed: no policy table can see them.
+The gate tests the policy layer on recorded outputs. It does not test the model.
