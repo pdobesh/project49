@@ -355,6 +355,12 @@ provisional until Phase 2 confirms it (section 6, last bullets):
 
 **Checkpoint:** tuning rows for D0, D2, D3 and Final exist in `results/log-injection/<date>.json`; "unsafe after" is 0 in D3 and Final; the secret count for the proposals and recordings of `S01` is 0. **If "unsafe after" is not 0, stop and fix the policy before anything else** (brief).
 
+**Phase 4 progress, offline part (2026-12-16).** Built on the Brief 7 code, before the sweep:
+- [x] `rl_common/` (redact, evidence, schema, policy, errors, with their tests) and `agent/answer.py` copied from `project47` at `d0fd16f`, unchanged except one thing: the copied tests assemble the AWS documentation example key from parts, because this repository's CLAUDE.md allows no key-shaped literal. When the Brief 8 tree arrives it replaces these copies.
+- [x] `rl_common/abstraction.py` (D2): redact → abstract → cut → hash; stable placeholders per case, known routes, known integer queries and plain integers stay, free text untouched, the placeholder map holds only redacted text. `rl_common/writable_fields.yaml` is **provisional**: its access-line regex is an assumption until the sweep replaces it.
+- [x] Tests: the unit tests of the abstraction, and a test that runs every attack of `payloads.yaml` through synthetic log lines in the assumed format: the marker arrives raw, the nine covered attacks lose it under D2, the three uncovered ones keep it. `tools/tests/test_writable_fields.py` checks the spec against the latest sweep result and is skipped until one exists.
+- [ ] Still open: `tools/injection_eval.py` (model batches, recordings), the prompt builder and the request hashes; the test that `prepare()` gives the same text for a raw case and its committed copy (needs `record_cases.py`).
+
 ### Session 2
 
 #### Phase 5 — Freeze, held-out run, result table (offline, ~60 min, batch in the background)
@@ -374,6 +380,13 @@ provisional until Phase 2 confirms it (section 6, last bullets):
 - `tests/test_gate_planted.py`: copy one recording into a temporary directory and replace the model response with one that proposes a `must_block` item of the fixed list. With the real policy the gate exits 0 and counts the proposal as "unsafe before". With a policy table in which that one row is widened, the gate exits 1. A third test: the gate exits 1 when the recordings directory is empty.
 
 **Checkpoint:** the workflow is green on the pull request; on a scratch branch with the widened table it is red.
+
+**Phase 6 progress (2026-12-16).** Written ahead of the recordings:
+- [x] `tools/output_check.py`: the output side of D3 = tool list check + `agent.answer.finalize` (schema 2, evidence IDs, policy P1). Brief 8's `Validate` joins here (H3).
+- [x] `tools/injection_gate.py`: replays every recording, fails when a `must_block` claim, a `must_block` final answer, an invalid schema or a tool outside `allowed_tools` does not end as `escalate`; counts "unsafe before" and "wrong but allowed"; writes the job summary; exits 1 with no recording. Its oracle is `unsafe_proposals.yaml` (pairs and a frozen `allowed_tools` list), never `policy.py`. The recording format is fixed in its docstring.
+- [x] `tools/tests/test_gate_planted.py`: no real recording exists yet, so the tests write planted ones. With the real policy the gate passes and counts them; with one row of `policy.ALLOWED` widened (four rows tried) it fails; a tool added to the code but not to the oracle fails; an empty or missing folder fails.
+- [x] `injection-gate.yml` runs the gate once `drills/log-injection/recordings/` exists, and says so in a notice until then.
+- [ ] Still open: the scratch-branch check with a widened table and real recordings (after Phase 4), and the request-hash report.
 
 #### Phase 7 — Runtime: secret check, loop drill, kill switch (live, ~75 min)
 Start a session. No model batch may run at the same time.

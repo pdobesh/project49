@@ -67,7 +67,7 @@ Patterns (extended regex, copy them exactly; `|` means alternation):
 None of these patterns matches its own text, so this file does not trigger them.
 
 Allowed on purpose, report as INFO only:
-- the AWS documentation example credentials (key ID ending in `EXAMPLE`, secret ending in `EXAMPLEKEY`) in `rl_common/tests/` only, where they test redaction. Anywhere else they are BLOCK;
+- the AWS documentation example credentials assembled from parts at run time in `rl_common/tests/`, where they test redaction (CLAUDE.md allows no key-shaped literal, so even the documentation example is never one string in a file). As one literal, anywhere, they are BLOCK;
 - the AWS documentation example account IDs `111122223333` and `123456789012`;
 - 12-digit runs inside `sha256:`, `h1:` or `zh:` hashes in `requirements*.txt` and `.terraform.lock.hcl`, inside 64-character hex hashes (the fake key hashes of K1, `freeze.json`), and inside `CANARY-` markers.
 
