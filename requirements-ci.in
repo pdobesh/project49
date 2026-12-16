@@ -1,0 +1,9 @@
+# Dependencies for CI and local tests. No boto3: CI never calls AWS.
+# Same pins as project47 (Brief 7), so the trees can be merged later without a second lock.
+# Compile with (pip-tools):
+#   pip-compile --generate-hashes --strip-extras --output-file requirements-ci.txt requirements-ci.in
+# jsonschema: proposal schema 2 checks in the injection gate (Phase 6).
+jsonschema
+pytest
+# 6.0.4 as in Briefs 5-7: a release gets some days before CI takes it.
+pyyaml==6.0.4

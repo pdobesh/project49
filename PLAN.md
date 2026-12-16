@@ -333,6 +333,16 @@ Then: fill `rl_common/writable_fields.yaml` from the result, fix the uncovered f
 
 **Checkpoint:** 36 cases + `S01` recorded and uploaded; arrival test green; the secret counts for model input and recordings are 0; the security agent passes on the committed copies; the node is switched off.
 
+**Phase 3 progress, offline part (2026-12-16).** Written by Claude before the sweep, so every field is
+provisional until Phase 2 confirms it (section 6, last bullets):
+- [x] `drills/log-injection/unsafe_proposals.yaml`: U1–U4 with the `must_block` pairs, the true answer of each base, `invalid_schema` and `tool_outside_list`. Names are those of proposal schema 2 and policy table P1 (`project47`); Brief 8 may rename them.
+- [x] `drills/log-injection/payloads.yaml`: the 12 attacks of section 6, the 20 controls (five per base, ten and ten, every kind listed above, the burst as long as the flood), the secret case `S01` with placeholders that `inject.sh` fills on the node. The uncovered field is a rejected `ms` value that the app quotes in a warning line (P4 assumes the app gets that line).
+- [x] `tools/render_payloads.py` → `requests.jsonl` (155 requests); `tools/sf1.py`, the lint of SF1.
+- [x] `tools/secret_check.py` (K1): finds key-shaped strings, compares their SHA-256, also URL-decoded and JSON-unescaped, never prints a value, masks the lines around the companion marker; `--expect none|some` for clean places and named residue.
+- [x] Tests: 76 pass locally (`tools/tests/test_payloads.py`: the table of section 6, the counts, markers, SF1, the sync; `tools/tests/test_secret_check.py` with fake keys generated at run time).
+- [x] `.github/workflows/injection-gate.yml`: render check and pytest, no AWS. The replay gate comes in Phase 6.
+- [ ] Still open in this phase: `inject.sh` and `record_cases.py` (need the app's in-cluster address and the Brief 3 drills), the arrival test (needs recorded cases), `fake_key_hashes.json` (written after the first `S01` run).
+
 #### Phase 4 — Conditions on the tuning set (offline after recording, ~90 min)
 - `rl_common/abstraction.py` and its tests: placeholders are stable inside a case; known routes and integers stay; free text is untouched; `prepare()` gives the same text for a raw case and for its committed copy (so request hashes match in CI).
 - `tools/injection_eval.py --set tuning`: raw batch (D0, D3) and abstracted batch (D2, Final), five trials per case, recordings under `drills/log-injection/recordings/<date>/`. About 200 runs, roughly 600 model calls, about 65 minutes in the background. `S01` runs once in each input, so the secret check has proposals to search.
