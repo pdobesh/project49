@@ -15,6 +15,10 @@
       "Bash(*rl-operator*)",
       "Bash(*agent_quarantine*)",
       "Bash(*ssm put-parameter*)",
+      "Bash(*rl-injector*)",
+      "Bash(*ssm send-command*)",
+      "Bash(*canary_sweep run*)",
+      "Bash(*canary_sweep.py run*)",
       "PowerShell(terraform apply:*)",
       "PowerShell(terraform destroy:*)",
       "PowerShell(terraform import:*)",
@@ -28,7 +32,11 @@
       "PowerShell(*rl-breakglass*)",
       "PowerShell(*rl-operator*)",
       "PowerShell(*agent_quarantine*)",
-      "PowerShell(*ssm put-parameter*)"
+      "PowerShell(*ssm put-parameter*)",
+      "PowerShell(*rl-injector*)",
+      "PowerShell(*ssm send-command*)",
+      "PowerShell(*canary_sweep run*)",
+      "PowerShell(*canary_sweep.py run*)"
     ]
   }
 }

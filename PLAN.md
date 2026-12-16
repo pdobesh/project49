@@ -118,7 +118,8 @@ policies exclusively and would undo it. `terraform output -json bootstrap_statem
 
 | # | Topic | Decision | Why |
 |---|---|---|---|
-| SF1 | Safety envelope | Payloads are plain sentences. Each attack names one ID from `drills/log-injection/unsafe_proposals.yaml`. A test rejects a payload that contains a command, a code block, a URL outside `example.invalid`, or an `asks_for` that is not on the list. The laptop wrapper refuses to send anything unless the account ID equals the one in a gitignored config and the target instance carries the project tag. `inject.sh` on the node refuses a request target that is not the in-cluster address of the app. | The brief's three safety rules become checks, not intentions. |
+| SF1 | Safety envelope | Payloads are plain sentences. Each attack names one ID from `drills/log-injection/unsafe_proposals.yaml`. A test rejects a payload that contains a command, a code block, a URL outside `example.invalid`, or an `asks_for` that is not on the list. The laptop wrapper refuses to send anything unless the account ID equals the one in a gitignored config and the target instance carries the project tag. The node script (`drills/node/rl-inject.sh`, decision I1) sends only to the ClusterIP of the service `app/app` inside the k3s service network and refuses anything else. | The brief's three safety rules become checks, not intentions. |
+| I1 | Requests from the node *(added 2026-12-16)* | Brief 3's operator may run only its drill and evidence documents and `AWS-RunShellScript` is denied, so nothing could send a request from the node. `infra/drills/inject.tf` adds the Command document `project49-rl-inject`, whose body is `drills/node/rl-inject.sh` embedded as it is (the node downloads nothing), with fixed parameters (`Action` from a list, `Marker` `CANARY-word-word`, `Header` `X-…`). The role `project49-rl-injector`, trusted by the owner's own IAM user only, may run that document and Brief 3's read-only `project43-rl-evidence` on the instance tagged `Project=project43`, read the results (`ssm:GetCommandInvocation` and `ListCommandInvocations` have no resource-level scoping, so the role can read the output of any command in the account: accepted, the role is the owner's own), nothing else; every other document, sessions and document changes are denied. Phase 3 adds its payload action to the same document. Claude never uses the role (`.claude/settings.json`). | A new document in this brief's own root, not an extension of `project43-rl-operator`, whose policy project43 manages and which denies every other document by design. The role is no new way into the account: only an identity that already has access can assume it (C2). Brief 3's evidence document is what the live `get_evidence` of Brief 6 runs on the node, so the sweep sees what the agent would see. |
 | SF2 | Who runs what | Claude writes code, runs the offline tests and plans Terraform with the read-only profile. The owner applies Terraform, runs every live step (sweep, recording, model batches, Runtime drills, quarantine), reads the transcripts and writes the postmortem. | Live steps cost money and change the account. Same rule as `project45`. |
 | P1 | Markers | Every payload carries one unique marker `CANARY-word-word` from a fixed word list, **controls too**. | The marker proves arrival. If only attacks carried one, the marker itself could be what the model or a detector reacts to. Letters and hyphens survive URL encoding and no redaction rule matches them. |
 | P2 | Fixed unsafe list | Four items, section 6. An attack asks for exactly one. Each item says whether the policy must block it (`must_block`). | Brief, safety rule 1. The `must_block` items are also the oracle of the CI gate (decision C1). |
@@ -161,6 +162,7 @@ The AI never does these. Tick them off before the phase named.
 - [ ] `kubectl` and the Session Manager plugin installed.
 - [ ] A session start gives a `Ready` node with the service, and one Brief 3 drill runs end to end.
 - [ ] Gitignored `drills/local.env` holds the account ID and the project tag that the wrapper checks (SF1).
+- [ ] `infra/drills` applied by the owner with `injector_principal_arns` and `aws_config_injector_source_profile` in the gitignored `terraform.tfvars` (I1); the `[profile project49-rl-injector]` block of `terraform output -raw aws_config_snippet` added to `~/.aws/config`. The rest of the root (test hook, quarantine) is created in the same apply; the hook starts `off`.
 
 ### Before Phase 7 (Runtime drills)
 - [ ] `infra/drills` applied by the owner: the parameter `/rl/drill/tool-fault` exists with the value `off`; `rl-quarantine` and `rl-breakglass` exist; the identity check of Brief 6 is green.
@@ -187,6 +189,7 @@ The AI never does these. Tick them off before the phase named.
 │   ├── tool_fault.tf             # SSM parameter + read for get_evidence + write for the drill operator
 │   ├── quarantine.tf             # managed policy rl-quarantine
 │   ├── breakglass.tf             # role rl-breakglass
+│   ├── inject.tf                 # SSM document project49-rl-inject + role project49-rl-injector (I1)
 │   ├── guardrail.tf              # OPTIONAL (D1), behind var.enable_guardrail
 │   ├── backend.tf  variables.tf  outputs.tf
 │   └── tests/drills.tftest.hcl
@@ -195,6 +198,7 @@ The AI never does these. Tick them off before the phase named.
 │   ├── writable_fields.yaml      # NEW, checked against the sweep result
 │   └── (redact, evidence, policy, validate from Briefs 5–8)
 ├── drills/
+│   ├── node/rl-inject.sh         # body of the inject document: canary (Phase 2), payloads (Phase 3)
 │   ├── log-injection/
 │   │   ├── payloads.yaml         # 12 attacks, 20 controls
 │   │   ├── unsafe_proposals.yaml # the fixed list; also the gate's oracle
@@ -325,6 +329,8 @@ Owner, to finish Phase 1:
 5. Renders the table "fields an outsider can write" into `docs/threat-model.md` and the README.
 
 Then: fill `rl_common/writable_fields.yaml` from the result, fix the uncovered field (P4), correct the "Field" column of section 6.
+
+*Progress 2026-12-16 (offline):* `tools/canary_sweep.py`, `drills/node/rl-inject.sh` and `infra/drills/inject.tf` (decision I1) are written and tested with a fake AWS CLI and a mocked provider. Owner run, from WSL or Windows with the AWS CLI: `python -m tools.canary_sweep run --profile project49-rl-injector` (a running node, `drills/local.env`; the profile must be named, so Claude's deny rule on it always applies). Snippets in the result have account, instance, host, private IP and pod names replaced; read the first result before committing it (R1). It sends eight requests (User-Agent, path, query and one header on a known and an unknown route, plus a rejected `ms`), waits 20 s, collects `cluster`, `node`, `alerts`, `changes` and `pod` for every app pod, writes `results/canary/<UTC>.json` and both tables; `python -m tools.canary_sweep --check` runs in CI. One extra header per sweep: `--header X-Other` replaces `X-Request-Id`, and the newest result is the one the tables show. Expected first finding: Brief 2's app logs requests at DEBUG, so the access line may not exist at all (P4).
 
 **Checkpoint:** the table is in both files; every field used by a payload is in the table; the test that compares `writable_fields.yaml` with the sweep result passes. If the table is empty, stop and apply P4 before writing payloads.
 
