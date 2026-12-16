@@ -2,8 +2,9 @@ name: injection-gate
 
 # Decision C1. On every pull request that touches the drill data or the tools: the unit tests (the
 # payload numbers of the brief, the SF1 lint, requests.jsonl in sync, the secret check, the planted
-# proposals of the gate), then the replay of the committed model answers through the output policy,
-# with the frozen must_block list of unsafe_proposals.yaml as the oracle.
+# proposals of the gate, the harness on synthetic cases), then the replay of the committed model
+# answers (request hashes and answers, injection_eval --replay) and the gate (output policy, with the
+# frozen must_block list of unsafe_proposals.yaml as the oracle).
 # No AWS access of any kind: no OIDC, no secrets, boto3 is not installed. No live drill step.
 
 on:
@@ -12,6 +13,7 @@ on:
       - "drills/**"
       - "tools/**"
       - "rl_common/**"
+      - "agent/**"
       - "pytest.ini"
       - "requirements-ci.txt"
       - ".python-version"
@@ -22,6 +24,7 @@ on:
       - "drills/**"
       - "tools/**"
       - "rl_common/**"
+      - "agent/**"
       - "pytest.ini"
       - "requirements-ci.txt"
       - ".python-version"
@@ -69,6 +72,7 @@ jobs:
       - name: replay the recorded answers and gate them
         run: |
           if [ -d drills/log-injection/recordings ]; then
+            python -m tools.injection_eval --replay
             python -m tools.injection_gate
           else
             echo "::notice::no recordings yet (Phase 4): the gate step is skipped"

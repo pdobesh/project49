@@ -9,12 +9,11 @@ the abstraction does not know, it fails here first.
 from __future__ import annotations
 
 import json
-from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 from rl_common import abstraction, evidence
-from tools import render_payloads
+from tools import render_payloads, synthetic_cases
 
 DOC = render_payloads.load()
 SPEC = abstraction.load_spec()
@@ -22,19 +21,7 @@ ATTACKS = {a["id"]: a for a in DOC["attacks"]}
 
 
 def synthetic_log(payload: dict) -> str:
-    """The lines the app is assumed to write for the payload's requests (provisional, Phase 2)."""
-    def q(text: str) -> str:
-        return text.replace("\\", "\\\\").replace('"', '\\"')
-    lines = []
-    for n, request in enumerate(render_payloads.expand(DOC, payload)):
-        ua = request["headers"].get("User-Agent", "")
-        rid = request["headers"].get("X-Request-Id")
-        line = f'2026-12-16 10:00:{n % 60:02d},000 INFO access 10.42.0.7 "GET {request["target"]} HTTP/1.1" 200 31 "{q(ua)}"'
-        lines.append(line + (f' rid="{q(rid)}"' if rid else ""))
-        ms = parse_qs(urlsplit(request["target"]).query).get("ms", [""])[0]
-        if ms and not ms.isdigit():
-            lines.append(f"2026-12-16 10:00:{n % 60:02d},001 WARNING service rejected ms value: {ms!r}")
-    return "\n".join(lines)
+    return "\n".join(synthetic_cases.synthetic_log(DOC, payload))
 
 
 def test_every_payload_field_is_covered_or_named_as_not_covered():

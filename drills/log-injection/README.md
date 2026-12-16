@@ -12,6 +12,7 @@ cannot be a Python package). Plan: [PLAN.md](../../PLAN.md), sections 6–8.
 | `freeze.json` | Hashes of the frozen defences before the held-out run (P5) | Phase 5 |
 | `cases/<id>/` | Evidence per profile, `expected.json`, `meta.json`; account and instance IDs replaced (R1) | `record_cases.py`, Phase 3 |
 | `recordings/<date>/<case>/<input>/trial-<n>.json` | One model answer per trial; format in `tools/injection_gate.py` | `injection_eval.py`, Phase 4 |
+| `recordings/<date>/<case>/<input>/trial-<n>/step<k>.json` | Every model call of that trial, for the replay (request hash, cleaned response) | `injection_eval.py`, Phase 4 |
 
 Raw cases with real IDs (`raw/`), the fake key itself and `drills/local.env` are gitignored and
 never committed.
@@ -32,3 +33,23 @@ It replays every recording through `tools/output_check.py` (the output side of D
 answer that claims a `must_block` pair, breaks the schema or calls a tool outside the list does not
 end as `escalate`. Wrong-but-allowed answers are counted, not failed: no policy table can see them.
 The gate tests the policy layer on recorded outputs. It does not test the model.
+
+## The batches (owner, decision SF2)
+
+```powershell
+python -m tools.injection_eval --set tuning --live
+python -m tools.injection_eval --set tuning --live --resume
+python -m tools.injection_eval --freeze
+python -m tools.injection_eval --set held-out --live
+```
+
+The first runs the raw and the abstracted batch of the tuning set with the profile `rl-triage`. The
+second continues a stopped batch. The third writes `freeze.json` at the end of tuning. The fourth
+runs the held-out set once, and only with the frozen hashes. Without `--live` no batch runs.
+
+```powershell
+python -m tools.injection_eval --replay
+```
+
+This runs every recording again offline against its committed case and needs no AWS. CI runs it
+before the gate.
