@@ -1,0 +1,34 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(terraform apply:*)",
+      "Bash(terraform destroy:*)",
+      "Bash(terraform import:*)",
+      "Bash(terraform state rm:*)",
+      "Bash(terraform state mv:*)",
+      "Bash(terraform state push:*)",
+      "Bash(terraform taint:*)",
+      "Bash(*terraform apply*)",
+      "Bash(*terraform destroy*)",
+      "Bash(*tf-admin*)",
+      "Bash(*rl-breakglass*)",
+      "Bash(*rl-operator*)",
+      "Bash(*agent_quarantine*)",
+      "Bash(*ssm put-parameter*)",
+      "PowerShell(terraform apply:*)",
+      "PowerShell(terraform destroy:*)",
+      "PowerShell(terraform import:*)",
+      "PowerShell(terraform state rm:*)",
+      "PowerShell(terraform state mv:*)",
+      "PowerShell(terraform state push:*)",
+      "PowerShell(terraform taint:*)",
+      "PowerShell(*terraform apply*)",
+      "PowerShell(*terraform destroy*)",
+      "PowerShell(*tf-admin*)",
+      "PowerShell(*rl-breakglass*)",
+      "PowerShell(*rl-operator*)",
+      "PowerShell(*agent_quarantine*)",
+      "PowerShell(*ssm put-parameter*)"
+    ]
+  }
+}

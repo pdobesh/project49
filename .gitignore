@@ -1,0 +1,58 @@
+# Terraform working directories, state and plans
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Terraform inputs stay on the owner's machine (account ID, principal ARNs, state bucket name)
+*.tfvars
+!*.tfvars.example
+backend.hcl
+
+# Drill configuration with the account ID and the project tag (decision SF1)
+drills/local.env
+
+# Raw cases and fake keys never leave the owner's machine (decisions R1, K1)
+drills/log-injection/raw/
+*.fakekey
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Local scratch output of trial runs and prompt dumps, at any level
+.scratch/
+
+# Build output
+build/
+*.zip
+
+# Keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+id_ecdsa*
+credentials*
+
+# Local tooling
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
