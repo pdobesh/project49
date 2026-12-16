@@ -150,7 +150,11 @@ The AI never does these. Tick them off before the phase named.
 
 ### Before Phase 1
 - [ ] Briefs 6–8 are done and their acceptance checks are green; section 2 confirmed row by row, names corrected in this file.
-- [ ] Public repository `pdobesh/project49` created with the Brief 8 tree; ruleset, Actions settings and the security agent as in `project45`.
+- [x] Public repository `pdobesh/project49` created (2026-12-16), without the Brief 8 tree, which does not exist yet (H3). The owner set the GitHub settings; the security agent checked them (section D) on 2026-12-16. Its first run found fork approval still at first-time contributors; the owner fixed it and the value was read again the same day.
+  - Ruleset `main-protection` on the default branch: pull request required with 0 approvals (a solo owner cannot approve their own pull request), rebase as the only merge method, no force push, no deletion, empty bypass list. Merge commits and squash merging are also off in the repository settings.
+  - No required status check: `terraform.yml` and `injection-gate.yml` run only when their paths change, so a required check would block every other pull request (as in `project45`).
+  - Actions: GitHub-owned actions and `hashicorp/setup-terraform@*` only, verified creators off, full-length SHA pinning required. The workflow token is read-only and cannot approve pull requests. Workflows of fork pull requests need approval for all external contributors.
+  - Secret scanning and push protection on, Dependabot alerts and private vulnerability reporting on. No secrets, variables, environments, deploy keys or webhooks. Wiki and Projects off.
 - [ ] Credit left is known (Billing → Credits) and covers about six node hours.
 
 ### Before Phase 2 (first live phase)
