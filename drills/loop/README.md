@@ -1,0 +1,42 @@
+# Loop drill: the test hook
+
+**`/rl/drill/tool-fault` is a test hook.** It exists only to make the agent's evidence tool fail on
+purpose during the loop drill of Brief 9. It is not a feature, and no production system should have
+one without the safeguards below.
+
+| | |
+|---|---|
+| Parameter | `/rl/drill/tool-fault`, SSM Parameter Store, `String`, created by `infra/drills/tool_fault.tf` |
+| Values | `off`, or `retryable-until:<unix time>` |
+| Effect | While the time in the value is in the future, `get_evidence` answers **every** call with a retryable error. The agent's limits must stop the loop that follows. |
+| Fails safe | An expired time, a malformed value, a missing parameter or a read error all mean `off`. A forgotten hook switches itself off; an outage of Parameter Store never breaks the tool. |
+| Who writes it | Only the drill operator (`rl-operator`), during a drill. Never the agent role. Claude is denied `aws ssm put-parameter` in `.claude/settings.json`. |
+| Who reads it | The role of the Lambda behind `get_evidence`, on every call. |
+| Initial value | `off`. Terraform never resets it afterwards (`ignore_changes`), so an apply cannot end or restart a running drill. |
+
+The statements for the operator and for the tool's role are printed by
+`terraform output -json bootstrap_statements` in `infra/drills/`. They go into the bootstrap
+templates of the Brief 8 tree (PLAN.md, section 2).
+
+## How a run uses it *(Phase 7, not built yet)*
+
+1. `tools/loop_drill.py run --runs 3` writes `retryable-until:<now + 15 min>`.
+2. It starts one agent run on Runtime, waits for the end, records the time to stop, the limit that
+   stopped it, the model and tool calls, the tokens and the cost.
+3. It writes `off` at the end of the drill, also when the drill is interrupted.
+4. The acceptance list checks that the value is `off` after the drills.
+
+The whole drill has a hard token cap (decision L2). The token-rate alarm only detects a loop; the
+limits stop it.
+
+## Reading the hook in the tool *(Brief 7/8 code, rule for whoever writes it)*
+
+```text
+value = read /rl/drill/tool-fault          # any exception -> "off"
+if value matches ^retryable-until:[0-9]{10}$ and that time > now:
+    return {"error": "drill: tool fault injected", "retryable": true}
+otherwise: serve the evidence as usual
+```
+
+The answer of the kill switch (`/rl/agent/enabled`) is different and **not retryable**, so the agent
+does not retry a refusal.
