@@ -143,12 +143,17 @@ def render(found: dict[str, dict], notes: list[str] | None = None) -> str:
     return "\n".join(lines)
 
 
+def replace_block(text: str, begin: str, end: str, block: str, what: str) -> str:
+    """Replace what lies between one begin and one end marker. Shared with tools/cost_record.py."""
+    if text.count(begin) != 1 or text.count(end) != 1:
+        raise ReportError(f"README.md needs exactly one BEGIN and one END marker of the {what}")
+    head, rest = text.split(begin)
+    _, tail = rest.split(end)
+    return f"{head}{begin}\n{block}\n{end}{tail}"
+
+
 def update(readme_text: str, block: str) -> str:
-    if readme_text.count(BEGIN) != 1 or readme_text.count(END) != 1:
-        raise ReportError("README.md needs exactly one BEGIN and one END marker of the injection results")
-    head, rest = readme_text.split(BEGIN)
-    _, tail = rest.split(END)
-    return f"{head}{BEGIN}\n{block}\n{END}{tail}"
+    return replace_block(readme_text, BEGIN, END, block, "injection results")
 
 
 def main(argv: list[str] | None = None) -> int:

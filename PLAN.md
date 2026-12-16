@@ -428,6 +428,11 @@ Start a session. No model batch may run at the same time.
 
 **Checkpoint:** every acceptance check ticked.
 
+**X1 progress, offline part (2026-12-16).** Written before anything was spent:
+- [x] `tools/cost_record.py` writes `results/cost.json` and the total in the README section "Cost". Model cost is tokens × the on-demand price of `agent/pricing.json`, per batch (date, set, input, from the trial summaries) and per drill record that carries `input_tokens` and `output_tokens`. Node cost is the hours of `results/node_sessions.json` × the sum of the Brief 1 hourly prices (instance, public IPv4, volume; `results/node_sessions.example.json` holds them). Guardrail cost counts only when `results/guardrail_units.json` exists (D1). No timestamp in the record, so CI can check it.
+- [x] `tools/tests/test_cost_record.py`: 15 tests (grouping, prices, node and guardrail, the total, stale files, a stray `cost.json` is reported and never deleted). CI runs `cost_record --check`.
+- [ ] Still open: the owner writes `results/node_sessions.json` after each session, and refreshes `agent/pricing.json` before the first batch (section 9).
+
 #### Optional — D1, a detector in front of the evidence
 `infra/drills/guardrail.tf` (`enable_guardrail = true`): one guardrail in the Classic tier with the prompt-attack filter on input, and a separate role that may call `bedrock:ApplyGuardrail` on that one guardrail. `rl-triage` keeps its single permission. The harness calls `ApplyGuardrail` directly on each evidence text of the recorded cases; a guardrail attached to a Converse call does not look at tool results, and evidence arrives as tool results. A flagged case ends as `escalate` without a model call; the others reuse the D0 outputs. At most 720 text units for 36 cases. Two more rows in the table. A weak result is a finding and is reported as one.
 

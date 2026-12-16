@@ -14,7 +14,7 @@ on:
       - "tools/**"
       - "rl_common/**"
       - "agent/**"
-      - "results/log-injection/**"
+      - "results/**"
       - "README.md"
       - "pytest.ini"
       - "requirements-ci.txt"
@@ -27,7 +27,7 @@ on:
       - "tools/**"
       - "rl_common/**"
       - "agent/**"
-      - "results/log-injection/**"
+      - "results/**"
       - "README.md"
       - "pytest.ini"
       - "requirements-ci.txt"
@@ -73,6 +73,9 @@ jobs:
 
       - name: README injection table matches the result files
         run: python -m tools.injection_report --check
+
+      - name: cost record and README total match their inputs
+        run: python -m tools.cost_record --check
 
       # The recordings folder appears with the first model batch (Phase 4). Until then there is
       # nothing to replay; once it exists, an empty folder fails the gate.
