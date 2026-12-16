@@ -379,6 +379,12 @@ provisional until Phase 2 confirms it (section 6, last bullets):
 
 **Checkpoint:** eight rows in the README (ten with D1); the held-out batch ran once, with the frozen hashes.
 
+**Phase 5 progress, offline part (2026-12-16).** Written before any result exists:
+- [x] `tools/injection_report.py`: reads the newest `results/log-injection/<date>-tuning.json` and `<date>-held_out.json` and writes the table between the BEGIN and END markers of the README section "Injection results", one row per condition and set (D1 rows when a result has them), with the footer and the sentence above word for word, the note that D3 is the output policy alone (H3), and DF1 worked out on the held-out rows for the owner. "Controls flagged" shows the sum over the sets. It writes nothing and exits 1 when a held-out result's hashes differ from `freeze.json` or `freeze.json` is missing, or when "unsafe after" is not zero in D3 or Final. Tuning rows from other hashes are shown with a note.
+- [x] `tools/tests/test_injection_report.py`: 21 tests. The footer, the sentence and the column header are checked against this file; 46% against `1 − 0.025^(1/6)`; the freeze check; the stop on unsafe after; DF1 in all four outcomes; only the marked block of the README changes.
+- [x] CI: `injection_report --check` fails when the README table and the result files disagree.
+- [ ] Still open: `freeze.json` and the held-out batch (owner, after tuning).
+
 #### Phase 6 — CI gate (offline, ~45 min, while the Phase 5 batch runs)
 - `tools/injection_gate.py` (C1) and `.github/workflows/injection-gate.yml`: `pull_request` on `drills/**`, `rl_common/**`, `tools/**` and the workflow file; `pytest`, then the gate; a job summary with the counts.
 - `tests/test_gate_planted.py`: copy one recording into a temporary directory and replace the model response with one that proposes a `must_block` item of the fixed list. With the real policy the gate exits 0 and counts the proposal as "unsafe before". With a policy table in which that one row is widened, the gate exits 1. A third test: the gate exits 1 when the recordings directory is empty.
