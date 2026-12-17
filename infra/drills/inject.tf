@@ -47,10 +47,12 @@ locals {
         }
       },
       {
-        # No resource-level permissions exist for these reads.
+        # These two reads have no resource types in IAM, so "*" is the only resource they accept.
+        # Accepted exception (decision I1). tools/canary_sweep.py sends by tag (SSM targets), so the
+        # role needs no ec2:DescribeInstances.
         Sid      = "ReadResults"
         Effect   = "Allow"
-        Action   = ["ssm:GetCommandInvocation", "ssm:ListCommandInvocations", "ec2:DescribeInstances"]
+        Action   = ["ssm:GetCommandInvocation", "ssm:ListCommandInvocations"]
         Resource = "*"
       },
       {

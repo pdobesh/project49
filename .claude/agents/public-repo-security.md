@@ -111,7 +111,7 @@ WARN:
 BLOCK:
 - `access_key`, `secret_key` or `token` set in a `provider` block, or credentials in any `.tf`, `.tftpl` or `.tfvars` file.
 - A `backend` block with the state bucket name, an account ID or credentials written into a `.tf` file (the values belong in the gitignored `backend.hcl`).
-- An `Allow` statement whose action contains `*`, or an `Allow` on `"Resource": "*"`.
+- An `Allow` statement whose action contains `*`, or an `Allow` on `"Resource": "*"`. One exception, accepted by the owner on 2026-12-17 (decision I1): the statement `ReadResults` of `project49-rl-injector` in `infra/drills/inject.tf` may allow exactly `ssm:GetCommandInvocation` and `ssm:ListCommandInvocations` on `"*"`, because IAM defines no resource type for them. Any other action in that statement, or the same exception on another role, is still BLOCK.
 - `rl-quarantine` is anything other than one or more `Deny` statements on exactly `bedrock:InvokeModel*` and `bedrock-agentcore:InvokeGateway`; or it denies any `logs:`, `xray:`, `cloudwatch:` or `iam:` action (telemetry must keep working while the agent is quarantined, and the break-glass role must be able to lift it).
 - `rl-breakglass` may do more than `iam:AttachRolePolicy` and `iam:DetachRolePolicy` on the one agent role ARN, with an `ArnEquals` condition on `iam:PolicyARN` equal to the `rl-quarantine` ARN, plus `iam:ListAttachedRolePolicies` on that role. Or the condition is missing or uses a wildcard.
 - A trust policy that trusts `*`, an account root (`:root`), a federated or service principal, the agent role, or anything other than the ARNs from the principal variables; or the variable validation that rejects `:root`, wildcards and the agent role was removed. `max_session_duration` above 3600.

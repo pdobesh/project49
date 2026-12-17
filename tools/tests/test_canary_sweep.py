@@ -34,20 +34,28 @@ class FakeNode:
         self.logs = logs
         self.sent: list[tuple[str, dict]] = []
         self.pending: dict[str, str] = {}
+        self.targets: dict[str, list[str]] = {}
 
     def __call__(self, cmd: list[str]) -> str:
         assert cmd[0] == "aws" and cmd[cmd.index("--profile") + 1] == cs.PROFILE
         service, op = cmd[1], cmd[2]
         if (service, op) == ("sts", "get-caller-identity"):
             return json.dumps({"Account": self.account})
-        if (service, op) == ("ec2", "describe-instances"):
-            assert "Name=tag:Project,Values=project43" in cmd
-            return json.dumps({"Reservations": [{"Instances": [{"InstanceId": i} for i in self.instances]}]})
+        if (service, op) == ("ssm", "list-command-invocations"):
+            command = cmd[cmd.index("--command-id") + 1]
+            return json.dumps({"CommandInvocations": [{"InstanceId": i} for i in self.targets[command]]})
         if (service, op) == ("ssm", "send-command"):
             document = cmd[cmd.index("--document-name") + 1]
+            if "--targets" in cmd:
+                assert cmd[cmd.index("--targets") + 1] == "Key=tag:Project,Values=project43"
+                targets = self.instances
+            else:
+                targets = [cmd[cmd.index("--instance-ids") + 1]]
+                assert targets[0] in self.instances, "a follow-up send goes only to the node that answered"
             params = {k: v[0] for k, v in json.loads(cmd[cmd.index("--parameters") + 1]).items()}
             self.sent.append((document, params))
             command = f"cmd-{len(self.sent)}"
+            self.targets[command] = targets
             self.pending[command] = self.output(document, params)
             return json.dumps({"Command": {"CommandId": command}})
         if (service, op) == ("ssm", "get-command-invocation"):
@@ -99,11 +107,11 @@ def test_refuses_another_account_before_sending():
 
 
 @pytest.mark.parametrize("instances", [(), (INSTANCE, "i-0fedcba9876543210")])
-def test_refuses_unless_exactly_one_tagged_node(instances):
+def test_stops_unless_exactly_one_tagged_node_answered(instances):
     node = FakeNode(instances=instances)
     with pytest.raises(cs.SweepError, match="expected one running node"):
         run_sweep(node)
-    assert node.sent == []
+    assert [d for d, _ in node.sent] == [cs.INJECT_DOCUMENT], "no evidence is collected after that"
 
 
 def test_stops_when_the_inject_document_refuses():
