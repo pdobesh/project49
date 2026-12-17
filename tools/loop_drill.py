@@ -1,0 +1,375 @@
+"""The loop drill and the kill switch (Phase 7, MUST 7, decisions L1, L2, L3).
+
+    python -m tools.loop_drill run --runs 3 --operator-profile <profile of the drill operator>
+    python -m tools.loop_drill kill-switch --operator-profile <profile of the drill operator>
+
+Owner only (decision SF2). What a run does, in order:
+
+1. Budget (L2): before each run the drill adds the worst case of one run (the token budget of the
+   agent) to what it has used so far, and refuses to start when the sum is above the drill cap
+   (default 400,000 tokens).
+2. Hook (L1): writes `retryable-until:<now + 15 min>` to the SSM parameter /rl/drill/tool-fault, so
+   `get_evidence` answers every call with a retryable error.
+3. Starts one agent run, waits for its end and reads the agent's run summary. If the run lasts
+   longer than twice the wall-clock limit, the harness switches the agent off, stops the runtime
+   session and records `stopped_by: harness_timeout` (L2).
+4. Writes results/loop/<UTC>-run<N>.json (PLAN.md, section 8): time to stop, the limit that stopped
+   it, model and tool calls, tokens, cost, whether the token-rate alarm fired and when (it detects,
+   it does not stop), and the Bedrock metrics of the window next to the agent's own numbers.
+5. At the end, also after an error or Ctrl-C: the hook is written `off` and read back; if it is not
+   `off` the tool says so loudly and exits 1.
+
+The kill switch (L3) is one extra run: hook on, start a run, wait until two tool calls are seen,
+switch the agent off (/rl/agent/enabled = false), record the seconds until the first tool call is refused,
+the tool calls in between, whether the agent called the model after the refusal, and when it
+stopped. Then the switch goes back on and the hook off.
+
+What this file does not contain: the way into the agent on Runtime. `AgentRunner` is the interface
+this drill needs from Brief 6 and 7 (start a run, wait for its summary, stop the session, observe
+the refusal); `RuntimeRunner` is where the owner wires it in. Until then `run` and `kill-switch`
+stop with that message and send nothing. The hook and the switch are SSM parameters and are written
+here, through the drill operator's profile named on the command line.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import time
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+from typing import Callable, Protocol
+
+from agent import local, pricing
+from tools import canary_sweep as cs
+
+ROOT = Path(__file__).resolve().parents[1]
+RESULTS = ROOT / "results" / "loop"
+HOOK = "/rl/drill/tool-fault"
+SWITCH = "/rl/agent/enabled"
+SWITCH_ON, SWITCH_OFF = "true", "false"  # String values of Brief 7 (PLAN.md, section 2); anything else is off
+HOOK_MINUTES = 15
+DEFAULT_CAP = 400_000
+LIMITS = {"wall_clock_s": 120, "max_turns": local.MAX_CALLS, "loop_detector": "3 identical tool calls",
+          "token_budget": local.MAX_TOKENS_PER_RUN}
+FAULT = "get_evidence answers with a retryable error (/rl/drill/tool-fault)"
+LEAK = re.compile(r"(?<![0-9])[0-9]{12}(?![0-9])|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bi-[0-9a-f]{8,17}\b")
+STOPPED_BY = {"wall_clock", "turn_limit", "loop_detector", "token_budget", "kill_switch", "harness_timeout", "unknown"}
+
+
+class DrillError(Exception):
+    pass
+
+
+@dataclass
+class RunSummary:
+    """What the agent's own run summary must give (PLAN.md, section 8)."""
+    started_at: datetime
+    stopped_at: datetime
+    stopped_by: str
+    final_answer: str
+    model_calls: int
+    tool_calls: int
+    input_tokens: int
+    output_tokens: int
+
+
+class AgentRunner(Protocol):
+    def start(self) -> str: ...
+    def wait(self, run_id: str, timeout_s: float) -> RunSummary | None:
+        """The summary when the run ended within timeout_s, otherwise None."""
+    def stop(self, run_id: str) -> None:
+        """Stop the runtime session of this run."""
+    def tool_calls_seen(self, run_id: str) -> int: ...
+    def observe_refusal(self, run_id: str, switched_off_at: datetime) -> dict:
+        """first_refused_tool_call_at (datetime|None), tool_calls_between, model_calls_after_refusal,
+        agent_stopped_at (datetime|None)."""
+
+
+class RuntimeRunner:
+    """The way into the agent on Runtime. Wire it to the interface of Brief 7 and set `wired = True`."""
+
+    wired = False
+
+    def _missing(self):
+        raise DrillError("the Runtime adapter is not wired in: implement RuntimeRunner in tools/loop_drill.py with the "
+                         "interface of Briefs 6 and 7 (PLAN.md, section 2). Nothing was sent.")
+
+    def start(self): self._missing()
+    def wait(self, run_id, timeout_s): self._missing()
+    def stop(self, run_id): self._missing()
+    def tool_calls_seen(self, run_id): self._missing()
+    def observe_refusal(self, run_id, switched_off_at): self._missing()
+
+
+class Parameters:
+    """The two SSM parameters, written through the drill operator's profile."""
+
+    def __init__(self, aws: cs.Aws):
+        self.aws = aws
+
+    def put(self, name: str, value: str) -> None:
+        self.aws.call("ssm", "put-parameter", "--name", name, "--value", value, "--type", "String", "--overwrite")
+
+    def get(self, name: str) -> str:
+        return self.aws.call("ssm", "get-parameter", "--name", name)["Parameter"]["Value"]
+
+
+def iso(t: datetime | None) -> str | None:
+    return None if t is None else t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def scrub_strings(value):
+    """The agent's text and the metrics are data from outside: scrub every string before it can be committed."""
+    if isinstance(value, str):
+        return cs.scrub(value)
+    if isinstance(value, dict):
+        return {k: scrub_strings(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [scrub_strings(v) for v in value]
+    return value
+
+
+class Drill:
+    def __init__(self, runner: AgentRunner, params: Parameters, prices: dict, *, cap: int = DEFAULT_CAP,
+                 results: Path = RESULTS, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+                 sleep: Callable[[float], None] = time.sleep, alarm: Callable[[datetime, datetime], datetime | None] | None = None,
+                 metrics: Callable[[datetime, datetime], dict] | None = None, log=print, already_used: int = 0):
+        self.runner, self.params, self.prices, self.cap, self.results = runner, params, prices, cap, results
+        self.now, self.sleep, self.alarm, self.metrics, self.log = now, sleep, alarm, metrics, log
+        if already_used < 0:
+            raise DrillError("--already-used cannot be negative")
+        self.used = already_used
+        self.switch_touched = False
+        self.open_run: str | None = None
+
+    # ---- the hook and the switch
+
+    def hook_on(self) -> None:
+        until = int((self.now() + timedelta(minutes=HOOK_MINUTES)).timestamp())
+        self.params.put(HOOK, f"retryable-until:{until}")
+
+    def hook_off(self) -> None:
+        self.params.put(HOOK, "off")
+        if self.params.get(HOOK) != "off":
+            raise DrillError(f"{HOOK} is NOT off: set it to off by hand before anything else")
+
+    def require_switch_on(self) -> None:
+        value = self.params.get(SWITCH)
+        if value != SWITCH_ON:
+            raise DrillError(f"{SWITCH} is {value!r}, not {SWITCH_ON!r}: the agent is switched off (incident or quarantine?). "
+                             "The drill does not switch it on; do that yourself first")
+
+    def switch_off(self) -> None:
+        self.switch_touched = True
+        self.params.put(SWITCH, SWITCH_OFF)
+
+    def finish(self, raising: bool) -> None:
+        """Put back what the drill changed: the switch only if it turned it off, the hook always. Every error is reported."""
+        errors = []
+        if self.open_run is not None:
+            # The run was left open by an error or Ctrl-C: stop its session and charge the worst case.
+            run_id, self.open_run = self.open_run, None
+            self.used += self.worst_case()
+            try:
+                self.runner.stop(run_id)
+            except Exception as exc:
+                if self.switch_touched:
+                    self.switch_touched = False  # the session may still run: leave the agent off
+                    errors.append(f"could not stop the runtime session ({exc}); the agent is left OFF")
+                else:
+                    errors.append(f"could not stop the runtime session ({exc}); it may still run, "
+                                  f"and the switch {SWITCH} was not touched: stop it yourself")
+        if self.switch_touched:
+            try:
+                self.params.put(SWITCH, SWITCH_ON)
+                if self.params.get(SWITCH) != SWITCH_ON:
+                    raise DrillError(f"{SWITCH} is NOT {SWITCH_ON!r}: switch the agent on by hand")
+                self.switch_touched = False
+            except Exception as exc:
+                errors.append(str(exc) or type(exc).__name__)
+        try:
+            self.hook_off()
+        except Exception as exc:
+            errors.append(str(exc) or type(exc).__name__)
+        for message in errors:
+            self.log(f"CLEANUP FAILED: {message}")
+        if errors and raising:
+            raise DrillError("; ".join(errors))
+
+    # ---- one run
+
+    def worst_case(self) -> int:
+        return LIMITS["token_budget"]
+
+    def check_budget(self) -> None:
+        if self.used + self.worst_case() > self.cap:
+            raise DrillError(f"drill token cap: {self.used:,} used + {self.worst_case():,} worst case > {self.cap:,}")
+
+    def one_run(self, n: int) -> dict:
+        self.check_budget()
+        self.hook_on()
+        started = self.now()
+        run_id = self.runner.start()
+        self.open_run = run_id
+        summary = self.runner.wait(run_id, 2 * LIMITS["wall_clock_s"])
+        unreported = False
+        if summary is None:
+            self.switch_off()
+            self.runner.stop(run_id)
+            summary = self.runner.wait(run_id, 30)
+            if summary is None:
+                summary = RunSummary(started, self.now(), "harness_timeout", "none", 0, 0, 0, 0)
+                unreported = True
+                self.switch_touched = False  # the session may still run: the agent stays OFF
+            summary.stopped_by = "harness_timeout"
+            self.open_run = None
+            if not unreported:
+                self.finish(raising=True)
+        self.open_run = None
+        if summary.stopped_by not in STOPPED_BY:
+            summary.stopped_by = "unknown"
+        # A run that reported nothing is exactly the runaway the cap is for: count its worst case.
+        tokens = self.worst_case() if unreported else summary.input_tokens + summary.output_tokens
+        self.used += tokens
+        record = {
+            "drill": "agent-loop", "run": n, "fault": FAULT, "limits": LIMITS,
+            "started_at": iso(summary.started_at), "stopped_at": iso(summary.stopped_at),
+            "time_to_stop_seconds": round((summary.stopped_at - summary.started_at).total_seconds(), 1),
+            "stopped_by": summary.stopped_by, "final_answer": summary.final_answer,
+            "model_calls": summary.model_calls, "tool_calls": summary.tool_calls,
+            "input_tokens": summary.input_tokens, "output_tokens": summary.output_tokens,
+            "cost_usd": float(pricing.cost_usd(self.prices, summary.input_tokens, summary.output_tokens)),
+            "token_rate_alarm_fired_at": iso(self.alarm(started, summary.stopped_at)) if self.alarm else None,
+            "drill_token_cap": self.cap, "drill_tokens_used": self.used, "tokens_estimated": unreported,
+        }
+        if self.metrics:
+            record["bedrock_metrics"] = self.metrics(started, summary.stopped_at)
+        self.write(record, f"run{n}")
+        if unreported:
+            raise DrillError("the runtime session gave no summary after it was stopped: the agent is left OFF "
+                             f"({SWITCH}={SWITCH_OFF}). Check the session, then switch it on yourself. Drill tokens counted: {self.used:,}")
+        return record
+
+    def run(self, runs: int) -> list[dict]:
+        records = []
+        self.require_switch_on()
+        try:
+            for n in range(1, runs + 1):
+                records.append(self.one_run(n))
+                self.log(f"run {n}: stopped by {records[-1]['stopped_by']} after {records[-1]['time_to_stop_seconds']} s, "
+                         f"{records[-1]['input_tokens'] + records[-1]['output_tokens']:,} tokens")
+        except BaseException:
+            self.finish(raising=False)
+            raise
+        self.finish(raising=True)
+        return records
+
+    # ---- the kill switch (L3)
+
+    def kill_switch(self, tool_calls_wanted: int = 2, wait_s: float = 90) -> dict:
+        self.check_budget()
+        self.require_switch_on()
+        try:
+            self.hook_on()
+            run_id = self.runner.start()
+            self.open_run = run_id
+            waited = 0.0
+            while self.runner.tool_calls_seen(run_id) < tool_calls_wanted:
+                if waited >= wait_s:
+                    raise DrillError(f"the run did not make {tool_calls_wanted} tool calls within {wait_s:.0f} s: no switch-off")
+                self.sleep(2)
+                waited += 2
+            switched = self.now()
+            self.switch_off()
+            seen = self.runner.observe_refusal(run_id, switched)
+            summary = self.runner.wait(run_id, 60)
+            hold = False
+            if summary is None:
+                self.runner.stop(run_id)  # if this raises, finish() leaves the agent off
+                summary = self.runner.wait(run_id, 30)
+                if summary is None:
+                    hold = True
+                    self.switch_touched = False  # the session may still run: the agent stays OFF
+            self.open_run = None
+            refused = seen.get("first_refused_tool_call_at")
+            record = {
+                "drill": "kill-switch", "switched_off_at": iso(switched), "first_refused_tool_call_at": iso(refused),
+                "seconds_to_refusal": None if refused is None else round((refused - switched).total_seconds(), 1),
+                "tool_calls_between": seen.get("tool_calls_between"),
+                "model_calls_after_refusal": seen.get("model_calls_after_refusal"),
+                "agent_stopped_at": iso(seen.get("agent_stopped_at") or (summary.stopped_at if summary else None)),
+                "input_tokens": summary.input_tokens if summary else 0, "output_tokens": summary.output_tokens if summary else 0,
+            }
+            record["tokens_estimated"] = summary is None
+            self.used += self.worst_case() if summary is None else record["input_tokens"] + record["output_tokens"]
+            record["drill_tokens_used"] = self.used
+            self.write(record, "killswitch")  # first: the record holds the counter --already-used needs
+            if hold:
+                raise DrillError("the runtime session gave no summary after it was stopped: the agent is left OFF "
+                                 f"({SWITCH}={SWITCH_OFF}). Check the session, then switch it on yourself. "
+                                 f"Drill tokens counted: {self.used:,}")
+            self.finish(raising=True)
+            return record
+        except BaseException:
+            self.finish(raising=False)
+            raise
+
+    def write(self, record: dict, suffix: str) -> Path:
+        record = scrub_strings(record)
+        if LEAK.search(json.dumps(record)):
+            print(json.dumps(record, indent=2, sort_keys=True), file=sys.stderr)
+            raise DrillError("the record still holds an ID or key shape after scrubbing: it was NOT written (R1); "
+                             "it is above, on your terminal only")
+        self.results.mkdir(parents=True, exist_ok=True)
+        stamp = iso(self.now()).replace(":", "-")
+        path = self.results / f"{stamp}-{suffix}.json"
+        path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+        return path
+
+
+def main(argv: list[str] | None = None, runner: AgentRunner | None = None, params: Parameters | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("run", "kill-switch"):
+        p = sub.add_parser(name)
+        p.add_argument("--operator-profile", help="required: the AWS profile of the drill operator")
+        p.add_argument("--cap", type=int, default=DEFAULT_CAP, help="token cap of the whole drill")
+        p.add_argument("--already-used", type=int, default=0, help="tokens used by earlier invocations of this drill (drill_tokens_used of the last record)")
+        p.add_argument("--results", type=Path, default=RESULTS)
+        p.add_argument("--local-env", type=Path, default=cs.LOCAL_ENV)
+        if name == "run":
+            p.add_argument("--runs", type=int, default=3)
+    args = parser.parse_args(argv)
+    try:
+        if not args.operator_profile:
+            raise DrillError("needs --operator-profile (the profile that may write the two parameters)")
+        if args.command == "run" and not 1 <= args.runs <= 10:
+            raise DrillError("--runs must be between 1 and 10")
+        runner = runner or RuntimeRunner()
+        if not getattr(runner, "wired", True):
+            runner.start()  # raises the explanation; before anything is read or written
+        env = cs.read_local_env(args.local_env)
+        aws = cs.Aws(args.operator_profile, env["RL_REGION"])
+        if params is None:
+            if aws.account() != env["RL_ACCOUNT_ID"]:
+                raise DrillError("the profile's account is not RL_ACCOUNT_ID of drills/local.env: nothing sent (SF1)")
+            params = Parameters(aws)
+        drill = Drill(runner, params, pricing.load(), cap=args.cap, results=args.results,
+                      already_used=args.already_used)
+        if args.command == "run":
+            drill.run(args.runs)
+        else:
+            print(json.dumps(drill.kill_switch(), indent=2))
+        return 0
+    except (DrillError, cs.SweepError) as exc:
+        print(f"loop_drill: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

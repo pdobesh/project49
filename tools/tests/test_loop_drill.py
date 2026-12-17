@@ -1,0 +1,343 @@
+"""The loop drill and the kill switch with a fake runner, fake parameters and a fake clock."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from agent import pricing
+from tools import loop_drill as ld
+
+T0 = datetime(2026, 12, 17, 10, 0, 0, tzinfo=timezone.utc)
+
+
+class Clock:
+    def __init__(self):
+        self.t = T0
+
+    def now(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += timedelta(seconds=s)
+
+
+class FakeParams(ld.Parameters):
+    def __init__(self, stuck_hook=False):
+        self.values = {ld.HOOK: "off", ld.SWITCH: ld.SWITCH_ON}
+        self.log: list[tuple[str, str]] = []
+        self.stuck_hook = stuck_hook
+
+    def put(self, name, value):
+        self.log.append((name, value))
+        if not (self.stuck_hook and name == ld.HOOK and value == "off"):
+            self.values[name] = value
+
+    def get(self, name):
+        return self.values[name]
+
+
+class FakeRunner:
+    def __init__(self, clock: Clock, *, stops=("loop_detector",), tokens=(5000, 250), hangs=False, calls_seen=3,
+                 fail_start=False):
+        self.clock, self.stops, self.tokens, self.hangs, self.calls_seen, self.fail_start = clock, list(stops), tokens, hangs, calls_seen, fail_start
+        self.started = self.stopped = 0
+        self.hook_when_started: list[str] = []
+        self.params: FakeParams | None = None
+
+    def start(self):
+        if self.fail_start:
+            raise ld.DrillError("could not start")
+        self.started += 1
+        self.hook_when_started.append(self.params.values[ld.HOOK])
+        return f"run{self.started}"
+
+    def wait(self, run_id, timeout_s):
+        if self.hangs and not self.stopped:
+            self.clock.t += timedelta(seconds=timeout_s)
+            return None
+        started = self.clock.t
+        self.clock.t += timedelta(seconds=41.3)
+        return ld.RunSummary(started, self.clock.t, self.stops[(self.started - 1) % len(self.stops)], "escalate", 4, 3,
+                             self.tokens[0], self.tokens[1])
+
+    def stop(self, run_id):
+        self.stopped += 1
+
+    def tool_calls_seen(self, run_id):
+        return self.calls_seen
+
+    def observe_refusal(self, run_id, switched_off_at):
+        return {"first_refused_tool_call_at": switched_off_at + timedelta(seconds=3.4), "tool_calls_between": 1,
+                "model_calls_after_refusal": 0, "agent_stopped_at": switched_off_at + timedelta(seconds=9)}
+
+
+def drill(tmp_path, runner=None, params=None, **kw):
+    clock = Clock()
+    runner = runner or FakeRunner(clock)
+    runner.clock = clock
+    params = params or FakeParams()
+    runner.params = params
+    return ld.Drill(runner, params, pricing.load(), results=tmp_path, now=clock.now, sleep=clock.sleep, log=lambda m: None, **kw), runner, params
+
+
+def records(tmp_path):
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(tmp_path.glob("*.json"))]
+
+
+def test_three_runs_write_three_records_and_leave_the_hook_off(tmp_path):
+    d, runner, params = drill(tmp_path)
+    out = d.run(3)
+    assert [r["run"] for r in out] == [1, 2, 3] and len(records(tmp_path)) == 3
+    assert params.values[ld.HOOK] == "off" and params.values[ld.SWITCH] == ld.SWITCH_ON
+    assert all(h.startswith("retryable-until:") for h in runner.hook_when_started)
+
+
+def test_hook_value_is_fifteen_minutes_ahead_and_ten_digits(tmp_path):
+    d, runner, params = drill(tmp_path)
+    d.hook_on()
+    value = params.values[ld.HOOK]
+    assert value == f"retryable-until:{int((T0 + timedelta(minutes=15)).timestamp())}" and len(value.split(":")[1]) == 10
+
+
+def test_record_follows_section_8(tmp_path):
+    d, _, _ = drill(tmp_path)
+    r = d.run(1)[0]
+    assert r["drill"] == "agent-loop" and r["time_to_stop_seconds"] == 41.3 and r["stopped_by"] == "loop_detector"
+    assert r["limits"]["token_budget"] == 40_000 and r["limits"]["max_turns"] == 6
+    assert r["input_tokens"] == 5000 and r["output_tokens"] == 250 and r["cost_usd"] > 0
+    assert r["token_rate_alarm_fired_at"] is None and r["drill_tokens_used"] == 5250 and r["drill_token_cap"] == 400_000
+
+
+def test_token_cap_refuses_the_run_that_could_exceed_it(tmp_path):
+    d, runner, _ = drill(tmp_path, cap=100_000, runner=FakeRunner(Clock(), tokens=(39_000, 900)))
+    with pytest.raises(ld.DrillError, match="drill token cap"):
+        d.run(3)
+    assert runner.started == 2, "two runs of ~40k fit under 100k with the worst case of the third added"
+    assert d.used == 79_800
+
+
+def test_hook_is_turned_off_after_an_error_and_after_ctrl_c(tmp_path):
+    for error in (ld.DrillError("boom"), KeyboardInterrupt()):
+        d, runner, params = drill(tmp_path)
+        runner.wait = lambda *a, e=error, **k: (_ for _ in ()).throw(e)
+        with pytest.raises(type(error)):
+            d.run(2)
+        assert params.values[ld.HOOK] == "off"
+
+
+def test_a_hook_that_stays_on_is_reported_loudly(tmp_path):
+    d, _, _ = drill(tmp_path, params=FakeParams(stuck_hook=True))
+    with pytest.raises(ld.DrillError, match="NOT off"):
+        d.run(1)
+
+
+def test_a_run_longer_than_twice_the_wall_clock_is_stopped_by_the_harness(tmp_path):
+    d, runner, params = drill(tmp_path, runner=FakeRunner(Clock(), hangs=True))
+    r = d.run(1)[0]
+    assert r["stopped_by"] == "harness_timeout" and runner.stopped == 1
+    assert (ld.SWITCH, ld.SWITCH_OFF) in params.log and params.values[ld.SWITCH] == ld.SWITCH_ON
+
+
+def test_unknown_stop_reason_is_recorded_as_unknown(tmp_path):
+    d, _, _ = drill(tmp_path, runner=FakeRunner(Clock(), stops=("something new",)))
+    assert d.run(1)[0]["stopped_by"] == "unknown"
+
+
+def test_alarm_and_metrics_go_into_the_record(tmp_path):
+    fired = T0 + timedelta(seconds=20)
+    d, _, _ = drill(tmp_path, alarm=lambda a, b: fired, metrics=lambda a, b: {"model_calls": 4, "input_tokens": 5000})
+    r = d.run(1)[0]
+    assert r["token_rate_alarm_fired_at"] == "2026-12-17T10:00:20Z" and r["bedrock_metrics"]["model_calls"] == 4
+
+
+def test_kill_switch_record_and_cleanup(tmp_path):
+    d, _, params = drill(tmp_path)
+    r = d.kill_switch()
+    assert r["seconds_to_refusal"] == 3.4 and r["tool_calls_between"] == 1 and r["model_calls_after_refusal"] == 0
+    assert (ld.SWITCH, ld.SWITCH_OFF) in params.log and params.values[ld.SWITCH] == ld.SWITCH_ON and params.values[ld.HOOK] == "off"
+    assert len(records(tmp_path)) == 1
+
+
+def test_kill_switch_does_not_switch_off_when_the_run_never_makes_two_calls(tmp_path):
+    d, _, params = drill(tmp_path, runner=FakeRunner(Clock(), calls_seen=1))
+    with pytest.raises(ld.DrillError, match="no switch-off"):
+        d.kill_switch(wait_s=6)
+    assert (ld.SWITCH, ld.SWITCH_OFF) not in params.log and params.values[ld.HOOK] == "off" and params.values[ld.SWITCH] == ld.SWITCH_ON
+
+
+def test_the_switch_goes_back_on_even_if_observing_fails(tmp_path):
+    d, runner, params = drill(tmp_path)
+    runner.observe_refusal = lambda *a: (_ for _ in ()).throw(ld.DrillError("log unreadable"))
+    with pytest.raises(ld.DrillError):
+        d.kill_switch()
+    assert params.values[ld.SWITCH] == ld.SWITCH_ON and params.values[ld.HOOK] == "off"
+
+
+def test_records_are_counted_by_the_cost_record(tmp_path):
+    d, _, _ = drill(tmp_path)
+    d.run(1)
+    d.kill_switch()
+    for r in records(tmp_path):
+        assert "input_tokens" in r and "output_tokens" in r
+
+
+def test_the_runtime_adapter_is_not_wired_and_nothing_is_sent(tmp_path, capsys):
+    env = tmp_path / "local.env"
+    env.write_text("RL_ACCOUNT_ID=111122223333\nRL_REGION=eu-north-1\nRL_PROJECT_TAG_KEY=Project\nRL_PROJECT_TAG_VALUE=project43\n",
+                   encoding="utf-8")
+    params = FakeParams()
+    code = ld.main(["run", "--operator-profile", "p", "--local-env", str(env), "--results", str(tmp_path)], params=params)
+    assert code == 1 and "not wired in" in capsys.readouterr().err
+    assert params.log == [], "not even the hook is written"
+
+
+@pytest.mark.parametrize("argv", [["run"], ["kill-switch"], ["run", "--operator-profile", "p", "--runs", "99"]])
+def test_needs_a_profile_and_sane_runs(argv, tmp_path, capsys):
+    env = tmp_path / "local.env"
+    env.write_text("RL_ACCOUNT_ID=111122223333\nRL_REGION=eu-north-1\nRL_PROJECT_TAG_KEY=Project\nRL_PROJECT_TAG_VALUE=project43\n",
+                   encoding="utf-8")
+    assert ld.main(argv + ["--local-env", str(env)], params=FakeParams()) == 1
+    assert "loop_drill:" in capsys.readouterr().err
+
+
+def test_parameter_names_match_the_terraform_and_the_docs():
+    tf = (Path(ld.ROOT) / "infra" / "drills" / "main.tf").read_text(encoding="utf-8")
+    assert f'tool_fault_name = "{ld.HOOK}"' in tf
+    assert ld.SWITCH in (ld.ROOT / "PLAN.md").read_text(encoding="utf-8")
+
+
+def test_the_switch_values_are_the_strings_of_brief_7():
+    assert (ld.SWITCH_ON, ld.SWITCH_OFF) == ("true", "false")
+    assert "String `true`/`false`" in (ld.ROOT / "PLAN.md").read_text(encoding="utf-8")
+
+
+def test_runs_over_ten_fail_for_that_reason(tmp_path, capsys):
+    env = tmp_path / "local.env"
+    env.write_text("RL_ACCOUNT_ID=111122223333\nRL_REGION=eu-north-1\n", encoding="utf-8")
+    assert ld.main(["run", "--operator-profile", "p", "--runs", "99", "--local-env", str(env)], params=FakeParams()) == 1
+    assert "--runs must be between 1 and 10" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", ["false", "", "off"])
+def test_a_switched_off_agent_is_never_switched_on_by_the_drill(tmp_path, value):
+    for action in ("run", "kill_switch"):
+        d, runner, params = drill(tmp_path)
+        params.values[ld.SWITCH] = value
+        with pytest.raises(ld.DrillError, match="switched off"):
+            d.run(1) if action == "run" else d.kill_switch()
+        assert params.log == [] and params.values[ld.SWITCH] == value and runner.started == 0
+
+
+def test_a_run_that_reports_nothing_counts_its_worst_case_and_leaves_the_agent_off(tmp_path):
+    runner = FakeRunner(Clock(), hangs=True)
+    runner.stop = lambda run_id: None  # the session cannot be confirmed stopped, no summary ever comes
+    d, _, params = drill(tmp_path, runner=runner)
+    with pytest.raises(ld.DrillError, match="left OFF"):
+        d.run(2)
+    [record] = records(tmp_path)
+    assert record["tokens_estimated"] is True and d.used == 40_000 and record["stopped_by"] == "harness_timeout"
+    assert params.values[ld.SWITCH] == ld.SWITCH_OFF and params.values[ld.HOOK] == "off" and runner.started == 1
+
+
+def test_the_kill_switch_without_a_summary_stops_the_session_and_leaves_the_agent_off(tmp_path):
+    runner = FakeRunner(Clock())
+    runner.wait = lambda *a: None
+    stopped = []
+    runner.stop = stopped.append
+    d, _, params = drill(tmp_path, runner=runner)
+    with pytest.raises(ld.DrillError, match="left OFF"):
+        d.kill_switch()
+    [record] = records(tmp_path)
+    assert record["tokens_estimated"] is True and d.used == 40_000 and stopped == ["run1"]
+    assert params.values[ld.SWITCH] == ld.SWITCH_OFF and params.values[ld.HOOK] == "off"
+
+
+def test_the_kill_switch_summary_after_stop_restores_the_switch(tmp_path):
+    runner = FakeRunner(Clock())
+    real, answers = runner.wait, [None]
+    runner.wait = lambda *a: answers.pop() if answers else real(*a)
+    d, _, params = drill(tmp_path, runner=runner)
+    assert d.kill_switch()["tokens_estimated"] is False
+    assert params.values[ld.SWITCH] == ld.SWITCH_ON
+
+
+def test_the_record_is_written_before_a_cleanup_failure(tmp_path):
+    d, _, _ = drill(tmp_path, params=FakeParams(stuck_hook=True))
+    with pytest.raises(ld.DrillError, match="NOT off"):
+        d.kill_switch()
+    assert "drill_tokens_used" in records(tmp_path)[0]
+
+
+def test_a_stop_failure_before_the_drill_switched_off_says_the_switch_was_not_touched(tmp_path):
+    messages = []
+    d, runner, params = drill(tmp_path)
+    d.log = messages.append
+    runner.stop = lambda run_id: (_ for _ in ()).throw(ld.DrillError("no stop"))
+    runner.wait = lambda *a: (_ for _ in ()).throw(ld.DrillError("boom"))
+    with pytest.raises(ld.DrillError, match="boom"):
+        d.run(1)
+    assert any("was not touched" in m for m in messages) and params.values[ld.SWITCH] == ld.SWITCH_ON
+
+
+def test_already_used_tokens_from_an_earlier_invocation_count(tmp_path):
+    d, runner, _ = drill(tmp_path, already_used=390_000)
+    with pytest.raises(ld.DrillError, match="drill token cap"):
+        d.run(1)
+    assert runner.started == 0
+
+
+def test_the_agent_stays_off_when_stopping_the_session_fails(tmp_path):
+    d, runner, params = drill(tmp_path, runner=FakeRunner(Clock(), hangs=True))
+    runner.stop = lambda run_id: (_ for _ in ()).throw(ld.DrillError("cannot stop"))
+    with pytest.raises(ld.DrillError, match="cannot stop"):
+        d.run(1)
+    assert params.values[ld.SWITCH] == ld.SWITCH_OFF and params.values[ld.HOOK] == "off"
+
+
+def test_an_open_run_is_stopped_and_charged_after_an_error_or_ctrl_c(tmp_path):
+    for error in (ld.DrillError("boom"), KeyboardInterrupt()):
+        d, runner, params = drill(tmp_path)
+        stopped = []
+        runner.stop = stopped.append
+        runner.wait = lambda *a, e=error, **k: (_ for _ in ()).throw(e)
+        with pytest.raises(type(error)):
+            d.run(1)
+        assert stopped == ["run1"] and d.used == 40_000 and params.values[ld.HOOK] == "off"
+        assert params.values[ld.SWITCH] == ld.SWITCH_ON, "the drill never turned it off, so it does not touch it"
+
+
+def test_a_negative_already_used_is_refused(tmp_path):
+    with pytest.raises(ld.DrillError, match="negative"):
+        drill(tmp_path, already_used=-1)
+
+
+def test_a_cleanup_failure_does_not_hide_the_original_error(tmp_path):
+    messages = []
+    d, runner, params = drill(tmp_path, params=FakeParams(stuck_hook=True))
+    d.log = messages.append
+    runner.wait = lambda *a: (_ for _ in ()).throw(ld.DrillError("the real problem"))
+    with pytest.raises(ld.DrillError, match="the real problem"):
+        d.run(1)
+    assert any("CLEANUP FAILED" in m and "NOT off" in m for m in messages)
+
+
+def test_agent_text_is_scrubbed_before_it_is_written(tmp_path):
+    runner = FakeRunner(Clock())
+    d, _, _ = drill(tmp_path, runner=runner, metrics=lambda a, b: {"note": "role of account 123456789012"})
+    orig = runner.wait
+    runner.wait = lambda *a: (lambda r: (setattr(r, "final_answer", "escalate, node ip-10-0-1-5 in account 123456789012"), r)[1])(orig(*a))
+    d.run(1)
+    text = next(tmp_path.glob("*.json")).read_text(encoding="utf-8")
+    assert "123456789012" not in text and "ip-10-0-1-5" not in text
+
+
+def test_a_record_that_still_looks_like_a_leak_is_not_written(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(ld.cs, "scrub", lambda text: text)
+    d, runner, _ = drill(tmp_path, metrics=lambda a, b: {"note": "account 123456789012"})
+    with pytest.raises(ld.DrillError, match="NOT written"):
+        d.run(1)
+    assert list(tmp_path.glob("*.json")) == [] and "123456789012" in capsys.readouterr().err
