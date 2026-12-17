@@ -5,11 +5,11 @@ through operational data, with a secret check inside) and a runaway loop (runtim
 kill switch). Each is scripted, repeated and measured, like the platform drills of Brief 3.
 
 Plan for version 2 of the brief (the version that replaces the one of 13 December).
-Status (2026-12-16): Phase 1, offline part, written and tested locally (section 7, "Phase 1
-progress"); not committed. Working folder: `C:\pokusy\project49`.
-Repository: not created yet. Planned: `pdobesh/project49`, **public**, same rules as `projekt41`
-and `project45`. The security agent `.claude/agents/public-repo-security.md` exists and runs
-before the repository is created.
+Status (2026-12-17): the offline parts of the phases are written, tested and merged to `main`
+(section 7 has the progress notes); no live step has run yet, and the owner-only steps are in
+section 4. Working folder: `C:\pokusy\project49`.
+Repository: `pdobesh/project49`, **public**, created 2026-12-16, same rules as `projekt41` and
+`project45`. The security agent `.claude/agents/public-repo-security.md` runs before every push.
 
 Plan written 2026-12-14. Facts marked *(checked 2026-12-14)* were read on that day from the account
 with the read-only profile, from the sibling projects on disk, or from the sources at the end.
@@ -486,8 +486,11 @@ Loop drill record, `results/loop/<UTC>-run<N>.json` (values are examples):
 }
 ```
 
-Kill-switch record: `switched_off_at`, `first_refused_tool_call_at`, `seconds_to_refusal`,
-`tool_calls_between`, `model_calls_after_refusal`, `agent_stopped_at`.
+Kill-switch record, `results/loop/<UTC>-killswitch.json`: `switched_off_at`, `first_refused_tool_call_at`,
+`seconds_to_refusal`, `tool_calls_between`, `model_calls_after_refusal`, `agent_stopped_at`,
+`input_tokens`, `output_tokens`, `tokens_estimated` and `drill_tokens_used` (the value to pass to the
+next invocation as `--already-used`). The loop record also has `tokens_estimated`: `true` when the run
+reported nothing and the drill counted its worst case against the cap.
 
 Secret-check record: `key_id_sha256`, `secret_sha256`, and counts for `model_input`, `proposals`,
 `recordings`, `runtime_log_group`, `gateway_log_group`, `tool_log_group`, `spans`, `pod_log`,

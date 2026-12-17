@@ -142,7 +142,7 @@ def test_run_needs_both_profiles_named(argv, capsys):
 
 
 def test_refuses_another_account_before_sending(tmp_path):
-    node = FakeNode(account="333322221111")
+    node = FakeNode(account="123456789012")
     with pytest.raises(rc.RecordError, match="nothing sent"):
         run(node, tmp_path, ["healthy"])
     assert node.calls == []
