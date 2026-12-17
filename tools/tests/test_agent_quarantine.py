@@ -119,6 +119,29 @@ def test_record_has_seconds_and_no_account_or_arn(tmp_path):
     assert ACCOUNT not in path.read_text(encoding="utf-8") and "arn:" not in path.read_text(encoding="utf-8")
 
 
+def test_times_are_added_to_the_record_of_on_afterwards(tmp_path, capsys):
+    env = tmp_path / "local.env"
+    env.write_text("\n".join(f"{k}={v}" for k, v in ENV.items()) + "\n", encoding="utf-8")
+    aws = cs.Aws(aq.PROFILE, "eu-north-1", runner=FakeIam())
+    assert aq.main(["on", "--profile", "rl-breakglass", "--record", "--local-env", str(env), "--results", str(tmp_path / "r")],
+                   aws=aws, now=lambda: NOW) == 0
+    [path] = list((tmp_path / "r").glob("*.json"))
+    assert "seconds_to_first_model_failure" not in json.loads(path.read_text(encoding="utf-8"))
+    code = aq.main(["times", "--record-file", str(path), "--first-model-failure-at", "2026-12-17T10:00:06Z",
+                    "--first-gateway-failure-at", "2026-12-17T10:00:08.5Z"])
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert code == 0 and doc["seconds_to_first_model_failure"] == 6.0 and doc["seconds_to_first_gateway_failure"] == 8.5
+    assert doc["action"] == "on" and doc["quarantine_attached_after"] is True
+
+
+def test_times_needs_a_record_of_on(tmp_path, capsys):
+    assert aq.main(["times", "--record-file", str(tmp_path / "missing.json")]) == 1
+    off = tmp_path / "off.json"
+    off.write_text(json.dumps({"action": "off", "at": "2026-12-17T10:00:00Z"}), encoding="utf-8")
+    assert aq.main(["times", "--record-file", str(off), "--first-model-failure-at", "2026-12-17T10:00:06Z"]) == 1
+    assert "belong to the record of `on`" in capsys.readouterr().err
+
+
 def test_a_failure_before_the_change_or_without_a_zone_is_refused():
     ns = type("A", (), {"first_model_failure_at": "2026-12-17T09:59:00Z", "first_gateway_failure_at": None, "note": None})
     with pytest.raises(aq.QuarantineError, match="before the change"):
