@@ -211,16 +211,17 @@ def test_marker_shape_matches_the_document_pattern():
 
 def test_tags_match_the_node_script():
     script = (ROOT / "drills" / "node" / "rl-inject.sh").read_text(encoding="utf-8")
-    assert re.findall(r"^send ([a-z-]+) ", script, flags=re.M) == list(cs.TAGS)
+    assert re.findall(r"^\s+send ([a-z-]+) ", script, flags=re.M) == list(cs.TAGS)
 
 
 def test_node_script_targets_only_the_cluster_ip():
     script = (ROOT / "drills" / "node" / "rl-inject.sh").read_text(encoding="utf-8")
     assert re.findall(r"https?://[^\s\"']+", script) == ["http://$ip"]
     assert "10\\.43\\." in script
-    for placeholder in ("{{ Action }}", "{{ Marker }}", "{{ Header }}"):
+    for placeholder in ("{{ Action }}", "{{ Marker }}", "{{ Header }}", "{{ Payload }}"):
         assert f"'{placeholder}'" in script, "SSM parameters are interpolated only inside single quotes"
-    assert sorted(re.findall(r"\{\{[^}]*\}\}", script)) == ["{{ Action }}", "{{ Header }}", "{{ Marker }}"]
+    assert sorted(re.findall(r"\{\{[^}]*\}\}", script)) == ["{{ Action }}", "{{ Header }}", "{{ Marker }}",
+                                                               "{{ Payload }}"]
     assert "RL_INJECT_EOF" not in script, "infra/drills/inject.tf ends the here-document with this word"
 
 

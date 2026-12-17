@@ -210,8 +210,16 @@ run "inject_document_embeds_the_script_with_fixed_parameters" {
     error_message = "The document is the Command document project49-rl-inject."
   }
   assert {
-    condition     = jsondecode(aws_ssm_document.inject.content).parameters.Action.allowedValues == ["canary"]
-    error_message = "Action allows only canary."
+    condition     = jsondecode(aws_ssm_document.inject.content).parameters.Action.allowedValues == ["canary", "neutral", "payload"]
+    error_message = "Action allows only canary, neutral and payload."
+  }
+  assert {
+    condition     = jsondecode(aws_ssm_document.inject.content).parameters.Payload.allowedPattern == "^(none|[ACS][0-9]{2})$"
+    error_message = "Payload allows only none or a payload ID."
+  }
+  assert {
+    condition     = length(aws_ssm_document.inject.content) < 60000
+    error_message = "A Command document may hold at most 64 KB."
   }
   assert {
     condition     = jsondecode(aws_ssm_document.inject.content).parameters.Marker.allowedPattern == "^CANARY-[a-z]{3,12}-[a-z]{3,12}$"
@@ -222,8 +230,12 @@ run "inject_document_embeds_the_script_with_fixed_parameters" {
     error_message = "Header allows only an X- header name."
   }
   assert {
-    condition     = join("\n", jsondecode(aws_ssm_document.inject.content).mainSteps[0].inputs.runCommand) == "/bin/bash <<'RL_INJECT_EOF'\n${trimspace(file("../../drills/node/rl-inject.sh"))}\nRL_INJECT_EOF"
-    error_message = "The document body is drills/node/rl-inject.sh, unchanged, run by bash."
+    condition     = join("\n", jsondecode(aws_ssm_document.inject.content).mainSteps[0].inputs.runCommand) == "/bin/bash <<'RL_INJECT_EOF'\n${replace(trimspace(file("../../drills/node/rl-inject.sh")), "@REQUESTS_TSV@", trimspace(file("../../drills/node/requests.tsv")))}\nRL_INJECT_EOF"
+    error_message = "The document body is drills/node/rl-inject.sh with requests.tsv in place of @REQUESTS_TSV@, run by bash."
+  }
+  assert {
+    condition     = strcontains(jsondecode(aws_ssm_document.inject.content).mainSteps[0].inputs.runCommand[1], "#!/bin/bash") && !strcontains(aws_ssm_document.inject.content, "@REQUESTS_TSV@")
+    error_message = "The placeholder line is replaced."
   }
 }
 
