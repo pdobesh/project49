@@ -35,7 +35,7 @@ This repository is **public**. Every commit on every branch is published and sta
 
 - Claude writes code, runs the offline tests and plans Terraform with the read-only profile `default` and `-lock=false`.
 - The owner applies Terraform, writes the test hook, runs every live step (canary sweep, recording, model batches, Runtime drills, quarantine), reads the transcripts and writes the postmortem.
-- Claude never uses the admin profile `tf-admin`, the operator role, `rl-breakglass` or `project49-rl-injector`, not even for a read-only call. `.claude/settings.json` enforces this and denies `terraform apply`, `destroy`, `import`, `state rm|mv|push`, `taint`, `aws ssm put-parameter`, `aws ssm send-command`, `canary_sweep run` and `agent_quarantine`.
+- Claude never uses the admin profile `tf-admin`, the operator role, `rl-breakglass` or `project49-rl-injector`, not even for a read-only call. `.claude/settings.json` enforces this and denies `terraform apply`, `destroy`, `import`, `state rm|mv|push`, `taint`, `aws ssm put-parameter`, `aws ssm send-command`, `canary_sweep run`, `agent_quarantine`, `loop_drill` and `agent_switch` (when given an operator profile).
 - CI has **no** AWS access: no `id-token: write`, no AWS secrets or variables, no live drill step. It replays committed cases and recorded model responses only.
 
 ## Conventions

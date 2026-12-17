@@ -36,7 +36,11 @@
       "PowerShell(*rl-injector*)",
       "PowerShell(*ssm send-command*)",
       "PowerShell(*canary_sweep run*)",
-      "PowerShell(*canary_sweep.py run*)"
+      "PowerShell(*canary_sweep.py run*)",
+      "Bash(*loop_drill*--operator-profile*)",
+      "Bash(*agent_switch*--operator-profile*)",
+      "PowerShell(*loop_drill*--operator-profile*)",
+      "PowerShell(*agent_switch*--operator-profile*)"
     ]
   }
 }
