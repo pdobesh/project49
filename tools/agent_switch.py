@@ -66,7 +66,8 @@ class AgentSwitch:
 
 
 def main(argv: list[str] | None = None, aws: cs.Aws | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    # No abbreviations: the deny rule in .claude/settings.json matches the literal `--operator-profile`.
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
     parser.add_argument("action", choices=["on", "off", "status"])
     parser.add_argument("--operator-profile", required=True, help="required: the drill operator's profile (Brief 7)")
     parser.add_argument("--local-env", type=Path, default=cs.LOCAL_ENV)
