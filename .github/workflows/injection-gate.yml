@@ -82,6 +82,9 @@ jobs:
       - name: writable-field tables match the newest canary sweep
         run: python -m tools.canary_sweep --check
 
+      - name: limit comparison table matches the simulation
+        run: python -m tools.limit_comparison --check
+
       # The recordings folder appears with the first model batch (Phase 4). Until then there is
       # nothing to replay; once it exists, an empty folder fails the gate.
       - name: replay the recorded answers and gate them
