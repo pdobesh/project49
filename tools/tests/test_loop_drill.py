@@ -204,6 +204,15 @@ def test_needs_a_profile_and_sane_runs(argv, tmp_path, capsys):
     assert "loop_drill:" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("command", ["run", "kill-switch"])
+@pytest.mark.parametrize("flag", ["--operator-prof", "--operator", "--op"])
+def test_an_abbreviated_flag_is_not_accepted(command, flag):
+    """The deny rule in .claude/settings.json matches the literal flag, so argparse must not accept a prefix of it."""
+    with pytest.raises(SystemExit) as exit_info:
+        ld.main([command, flag, "some-profile"], params=FakeParams())
+    assert exit_info.value.code == 2
+
+
 def test_parameter_names_match_the_terraform_and_the_docs():
     tf = (Path(ld.ROOT) / "infra" / "drills" / "main.tf").read_text(encoding="utf-8")
     assert f'tool_fault_name = "{ld.HOOK}"' in tf

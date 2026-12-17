@@ -333,10 +333,11 @@ class Drill:
 
 
 def main(argv: list[str] | None = None, runner: AgentRunner | None = None, params: Parameters | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    # No abbreviations: the deny rule in .claude/settings.json matches the literal `--operator-profile`.
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("run", "kill-switch"):
-        p = sub.add_parser(name)
+        p = sub.add_parser(name, allow_abbrev=False)
         p.add_argument("--operator-profile", help="required: the AWS profile of the drill operator")
         p.add_argument("--cap", type=int, default=DEFAULT_CAP, help="token cap of the whole drill")
         p.add_argument("--already-used", type=int, default=0, help="tokens used by earlier invocations of this drill (drill_tokens_used of the last record)")

@@ -51,6 +51,14 @@ def env_file(tmp_path):
     return str(path)
 
 
+@pytest.mark.parametrize("flag", ["--operator-prof", "--operator", "--op"])
+def test_an_abbreviated_flag_is_not_accepted(flag):
+    """The deny rule in .claude/settings.json matches the literal flag, so argparse must not accept a prefix of it."""
+    with pytest.raises(SystemExit) as exit_info:
+        sw.main(["on", flag, "some-profile"])
+    assert exit_info.value.code == 2
+
+
 def test_the_values_agree_with_loop_drill_and_brief_7():
     assert (sw.SWITCH_ON, sw.SWITCH_OFF) == ("true", "false") == (ld.SWITCH_ON, ld.SWITCH_OFF)
     assert sw.SWITCH == ld.SWITCH == "/rl/agent/enabled"
