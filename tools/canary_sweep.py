@@ -7,8 +7,10 @@
 `run` (owner only, decision SF2; the profile project49-rl-injector of decision I1 must be named on
 the command line, so the deny rule on that name in .claude/settings.json always applies):
 1. Safety (SF1): the account of the profile must equal RL_ACCOUNT_ID of the gitignored
-   drills/local.env, and exactly one running instance must carry the tag RL_PROJECT_TAG_KEY =
-   RL_PROJECT_TAG_VALUE. Otherwise nothing is sent.
+   drills/local.env, or nothing is sent. The inject document goes to the tag RL_PROJECT_TAG_KEY =
+   RL_PROJECT_TAG_VALUE (SSM targets), not to an instance ID, so the role needs no
+   ec2:DescribeInstances; IAM also allows the send only to instances with that tag. Exactly one
+   instance must have answered, or the sweep stops before the evidence step.
 2. One random marker CANARY-<word>-<word> for the sweep. The SSM document project49-rl-inject
    (drills/node/rl-inject.sh) sends eight requests from the node to the app's ClusterIP: User-Agent,
    path, query string and one header (default X-Request-Id, --header for another), each on a known
@@ -132,18 +134,30 @@ class Aws:
     def account(self) -> str:
         return self.call("sts", "get-caller-identity")["Account"]
 
-    def instance(self, tag_key: str, tag_value: str) -> str:
-        data = self.call("ec2", "describe-instances", "--filters", f"Name=tag:{tag_key},Values={tag_value}",
-                         "Name=instance-state-name,Values=running")
-        ids = [i["InstanceId"] for r in data.get("Reservations", []) for i in r.get("Instances", [])]
+    def send_to_tag(self, tag_key: str, tag_value: str, document: str, params: dict[str, str],
+                    timeout: float = 300) -> tuple[str, Invocation]:
+        """Send to the instances with this tag; exactly one must answer. Returns its ID and result."""
+        data = self.call("ssm", "send-command", "--targets", f"Key=tag:{tag_key},Values={tag_value}",
+                         "--document-name", document, "--parameters", json.dumps({k: [v] for k, v in params.items()}))
+        command = data["Command"]["CommandId"]
+        waited = 0.0
+        while True:
+            self.sleep(2)
+            waited += 2
+            ids = [i["InstanceId"] for i in self.call("ssm", "list-command-invocations", "--command-id",
+                                                      command).get("CommandInvocations", [])]
+            if ids or waited > 30:
+                break
         if len(ids) != 1:
-            raise SweepError(f"expected one running node tagged {tag_key}={tag_value}, found {len(ids)}")
-        return ids[0]
+            raise SweepError(f"expected one running node tagged {tag_key}={tag_value}, {len(ids)} answered")
+        return ids[0], self.wait(command, ids[0], document, timeout)
 
     def ssm(self, instance: str, document: str, params: dict[str, str], timeout: float = 300) -> Invocation:
         data = self.call("ssm", "send-command", "--instance-ids", instance, "--document-name", document,
                          "--parameters", json.dumps({k: [v] for k, v in params.items()}))
-        command = data["Command"]["CommandId"]
+        return self.wait(data["Command"]["CommandId"], instance, document, timeout)
+
+    def wait(self, command: str, instance: str, document: str, timeout: float) -> Invocation:
         waited = 0.0
         while True:
             self.sleep(2)
@@ -276,11 +290,11 @@ def sweep(aws: Aws, env: dict, header: str = "X-Request-Id", settle: float = 20,
           now=lambda: datetime.now(timezone.utc), marker: str | None = None) -> dict:
     if aws.account() != env["RL_ACCOUNT_ID"]:
         raise SweepError("the profile's account is not RL_ACCOUNT_ID of drills/local.env: nothing sent (SF1)")
-    instance = aws.instance(env["RL_PROJECT_TAG_KEY"], env["RL_PROJECT_TAG_VALUE"])
     evidence_document = f"{node_project or env['RL_PROJECT_TAG_VALUE']}-rl-evidence"
     marker = marker or new_marker()
     started = now()
-    sent_out = aws.ssm(instance, INJECT_DOCUMENT, {"Action": "canary", "Marker": marker, "Header": header})
+    instance, sent_out = aws.send_to_tag(env["RL_PROJECT_TAG_KEY"], env["RL_PROJECT_TAG_VALUE"], INJECT_DOCUMENT,
+                                         {"Action": "canary", "Marker": marker, "Header": header})
     events = json_lines(sent_out.stdout)
     if not any(e.get("event") == "done" for e in events):
         raise SweepError(f"{INJECT_DOCUMENT} did not finish: {scrub(sent_out.stdout)[:300]}")

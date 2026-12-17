@@ -256,10 +256,16 @@ run "injector_runs_only_two_documents_on_the_tagged_node" {
   assert {
     condition = alltrue([
       for s in jsondecode(aws_iam_role_policy.injector.policy).Statement : s.Effect == "Deny" || alltrue([
-        for a in flatten([s.Action]) : contains(["ssm:SendCommand", "ssm:GetCommandInvocation", "ssm:ListCommandInvocations", "ec2:DescribeInstances"], a)
+        for a in flatten([s.Action]) : contains(["ssm:SendCommand", "ssm:GetCommandInvocation", "ssm:ListCommandInvocations"], a)
       ])
     ])
     error_message = "The injector allows nothing but sending the two documents and reading their results."
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.injector.policy).Statement : s.Effect == "Deny" || s.Resource != "*" || (s.Sid == "ReadResults" && toset(s.Action) == toset(["ssm:GetCommandInvocation", "ssm:ListCommandInvocations"]))
+    ])
+    error_message = "The only Allow on * is the two SSM reads without resource types (decision I1)."
   }
   assert {
     condition     = length(aws_iam_role_policy_attachments_exclusive.injector.policy_arns) == 0 && aws_iam_role_policies_exclusive.injector.policy_names == toset(["project49-rl-injector"])
