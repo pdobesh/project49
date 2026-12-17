@@ -13,8 +13,10 @@ Besides the tool, IAM is the boundary: rl-breakglass is allowed nothing else (in
 
 After each change the tool reads the attachments back and fails unless they are what it set. IAM
 changes take a few seconds to reach every service, so "attached" is not "the agent already fails":
-for the record, pass the times the owner reads from the agent's log (`--first-model-failure-at`,
-`--first-gateway-failure-at`, ISO 8601 UTC) and the record holds the seconds from `on`.
+for the record, read the times of the first failed calls from the agent's log afterwards and add them:
+`python -m tools.agent_quarantine times --record-file <record> --first-model-failure-at <ISO UTC>
+--first-gateway-failure-at <ISO UTC>`. The record then holds the seconds from `on`. (`on --record`
+accepts the same two options for a case where the times are already known.) `times` needs no AWS.
 
     results/quarantine/<UTC>.json   (--record)
     {"action": "on", "at": "...", "quarantine_attached_after": true,
@@ -112,8 +114,9 @@ def record(result: dict, args: argparse.Namespace) -> dict:
 
 def main(argv: list[str] | None = None, aws: cs.Aws | None = None, now=lambda: datetime.now(timezone.utc)) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("action", choices=["on", "off", "status"])
-    parser.add_argument("--profile", help=f"required: {PROFILE}")
+    parser.add_argument("action", choices=["on", "off", "status", "times"])
+    parser.add_argument("--record-file", type=Path, help="times: the record written by `on --record` to add the failure times to")
+    parser.add_argument("--profile", help=f"required for on, off and status: {PROFILE}")
     parser.add_argument("--record", action="store_true", help="write results/quarantine/<UTC>.json")
     parser.add_argument("--first-model-failure-at", help="ISO 8601 UTC time of the first failed model call")
     parser.add_argument("--first-gateway-failure-at", help="ISO 8601 UTC time of the first failed gateway call")
@@ -122,6 +125,17 @@ def main(argv: list[str] | None = None, aws: cs.Aws | None = None, now=lambda: d
     parser.add_argument("--results", type=Path, default=RESULTS)
     args = parser.parse_args(argv)
     try:
+        if args.action == "times":
+            # The failure times are read from the agent's log after the change, so they are added afterwards.
+            if not args.record_file or not args.record_file.is_file():
+                raise QuarantineError("times needs --record-file with a record written by `on --record`")
+            doc = json.loads(args.record_file.read_text(encoding="utf-8"))
+            if doc.get("action") != "on":
+                raise QuarantineError("failure times belong to the record of `on`")
+            args.record_file.write_text(json.dumps(record(doc, args), indent=2, sort_keys=True) + "\n", encoding="utf-8",
+                                        newline="\n")
+            print(f"updated {args.record_file.name}")
+            return 0
         if args.profile != PROFILE:
             raise QuarantineError(f"needs --profile {PROFILE}")
         env = cs.read_local_env(args.local_env)
