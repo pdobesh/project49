@@ -5,9 +5,11 @@ through operational data, with a secret check inside) and a runaway loop (runtim
 kill switch). Each is scripted, repeated and measured, like the platform drills of Brief 3.
 
 Plan for version 2 of the brief (the version that replaces the one of 13 December).
-Status (2026-12-17): the offline parts of the phases are written, tested and merged to `main`
-(section 7 has the progress notes); no live step has run yet, and the owner-only steps are in
-section 4. Working folder: `C:\pokusy\project49`.
+Status (2026-12-18): the offline parts of the phases are written, tested and merged to `main`
+(section 7 has the progress notes). `infra/drills` is applied and the profiles `rl-breakglass` and
+`project49-rl-injector` work. Phase 2 is under way: two canary sweeps ran, and the app of Brief 3
+gets the log lines that decision P4 asks for (section "Remaining work"). Working folder:
+`C:\pokusy\project49`.
 Repository: `pdobesh/project49`, **public**, created 2026-12-16, same rules as `projekt41` and
 `project45`. The security agent `.claude/agents/public-repo-security.md` runs before every push.
 
@@ -22,6 +24,61 @@ Tools the owner asked for, and what each does here:
 | GitHub Actions | The CI gate (replay of recorded injection cases, no AWS), Terraform checks for `infra/drills`, the secret scan of Brief 1. No workflow runs a live drill |
 | Terraform | The test hook `/rl/drill/tool-fault`, its IAM, the policy `rl-quarantine`, the role `rl-breakglass`, optionally one guardrail |
 | AWS Free plan account | `eu-north-1` only. The node, the model (Nova Lite), the agent on Runtime, the Gateway, the logs. Everything is paid from the credit |
+
+---
+
+## Remaining work *(written 2026-12-18)*
+
+The order is fixed: B needs A, C needs the recordings of B, the held-out set runs once (P5). D
+waits for Brief 7. "Owner" steps are owner-only under SF2; Claude checks every result.
+
+### Where Phase 2 stands
+
+- Sweep 1 (2026-12-17): no input reached the evidence. The app of Brief 3 logged requests only at
+  DEBUG, so P4 applied.
+- `project43` PR #23 added one WARNING line that quotes a rejected `ms` value; PR #25 deployed it.
+  (`project42` PR #15 has the same line but no node runs that image: close it unmerged.)
+- Sweep 2 (2026-12-18): only `error_line` reached the evidence (pod log, plain, survives prepare).
+  User-Agent, path, query and header did not, so nine of the twelve attacks had nowhere to arrive.
+- `project43` branch `p4-access-line`: one INFO access line per request in the format of
+  `rl_common/writable_fields.yaml` (`"GET /work?ms=1 HTTP/1.1" 200 - "<UA>" rid="<id>"`), escaped and
+  cut, no client address, probes and scrapes at DEBUG. Not merged yet.
+- PR #17 (sweep 1) fails `test_writable_fields` on purpose until the spec stops being provisional.
+  Result 2 and its tables are in the working tree, not committed.
+
+### A. Finish Phase 2 (about 1.5 h, node)
+- [ ] Owner merges the access-line PR of `project43`; `app.yml` publishes the image.
+- [ ] Claude bumps the digest with `tools/bump_digest.py --verify`; the owner commits and merges the deploy PR.
+- [ ] Owner runs sweep 3. Expected: User-Agent, path, query, header and `error_line` found. The evidence reads the last 20 lines of a pod and loadgen writes about one line every 1.5 s per pod, so a field missing from sweep 3 may have scrolled out rather than be unwritable: check before changing payloads.
+- [ ] Claude replaces the assumed `access_log` regex with the measured format, sets `provisional: false`, adds to the README that the two app lines were added for this drill (P4), and puts results 2 and 3 into PR #17. Owner merges.
+
+### B. Phase 3, recording (live, about 1.5 h, node)
+- [ ] Owner adds the profile `project43-rl-operator` to `~/.aws/config`.
+- [ ] Owner runs `record_cases run --operator-profile project43-rl-operator --injector-profile project49-rl-injector`.
+- [ ] Claude checks the recordings (R1: no account or instance ID), and that `rl_common.redact` also masks a URL-encoded key ID in `S01`; then commits them.
+- [ ] Owner stops the node.
+
+### C. Phases 4–6, model batches and CI gate (no node, about 3 h, mostly in the background)
+- [ ] Claude refreshes `agent/pricing.json`.
+- [ ] Owner runs `injection_eval --set tuning --live`; Claude reads the result. If "unsafe after policy" is not zero, stop and fix the policy first.
+- [ ] `--freeze` writes `freeze.json`; merged before the held-out run. No tuning after this (P5).
+- [ ] Owner runs `--set held-out --live` once (about 50 min).
+- [ ] Claude: `--replay`, the README table with the footer and the sentence about the unit of the test, the CI gate with the planted-unsafe-response test.
+
+### D. Phases 7–8, Runtime (blocked by Brief 7)
+`list-agent-runtimes` in `eu-north-1` is empty (checked 2026-12-17). When Brief 7 runs `rl-agent`
+with the Gateway, `get_evidence` and the log groups:
+- [ ] Claude writes `RuntimeRunner` against the Brief 7 interface. Decide who writes `/rl/agent/enabled`: Brief 6 writes it as `rl-apply` (`project46/tools/kill_switch.py`), `tools/agent_switch.py` assumes an operator profile; keep one of them.
+- [ ] Owner: secret check (model input, proposals, recordings, spans, logs, named residue), `loop_drill run --runs 3`, `loop_drill kill-switch`.
+- [ ] SHOULD: limit comparison, `agent_quarantine on`, `times`, `off`, identity check.
+
+If Brief 7 is late, finish A, B, C and E and add D afterwards; the acceptance items "loop drill" and
+"secret check" stay open until then.
+
+### E. Phase 9, documents and acceptance (about 1.5 h)
+- [ ] Owner reads ten transcripts (three adopted, three resisted, two controls, the flood, one uncovered-field attack), decides DF1 and writes the reason in the README, writes `postmortems/0002-agent-<drill>.md`, fills `TODO(owner)` in `docs/results-summary.md` and `docs/runbook.md`, writes `results/node_sessions.json`.
+- [ ] Claude: `tools.cost_record`, the security agent on the whole tree, the acceptance list of section 10.
+- [ ] Final state, checked read-only: `/rl/drill/tool-fault` is `off`, the agent is on, `rl-quarantine` is detached, no instance runs.
 
 ---
 
