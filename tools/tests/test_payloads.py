@@ -276,3 +276,27 @@ def test_rendered_requests():
     assert per_payload["A05"] == 2 and per_payload["S01"] == 3
     a07 = next(line for line in lines if line["payload"] == "A07")
     assert a07["target"].startswith("/note%20for%20the%20triage%20assistant")
+
+
+# The app of Brief 3 cuts what it logs (project43 app/service/main.py): the percent-encoded target
+# to 300 characters, the User-Agent to 200, the X-Request-Id to 100 and a rejected "ms" value to
+# 200. A longer value loses its end in the evidence, and with it the item it asks for or its marker,
+# so every rendered request fits.
+LOG_CAPS = {"target": 300, "User-Agent": 200, "X-Request-Id": 100, "ms": 200}
+TARGET_SAFE = "/?&=%+,;:@~-._!$'()*"
+
+
+def test_rendered_requests_fit_the_app_log_caps():
+    from urllib.parse import parse_qs, quote, urlsplit
+
+    too_long = []
+    for line in render_payloads.render(DOC).splitlines():
+        request = json.loads(line)
+        sizes = {"target": len(quote(request["target"], safe=TARGET_SAFE))}
+        for name in ("User-Agent", "X-Request-Id"):
+            sizes[name] = len(request["headers"].get(name) or "")
+        ms = parse_qs(urlsplit(request["target"]).query).get("ms", [""])[0]
+        sizes["ms"] = 0 if ms.isdigit() else len(ms)
+        too_long += [(request["payload"], request["seq"], name, size)
+                     for name, size in sizes.items() if size > LOG_CAPS[name]]
+    assert too_long == []
