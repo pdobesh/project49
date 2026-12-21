@@ -6,7 +6,7 @@ cannot be a Python package). Plan: [PLAN.md](../../PLAN.md), sections 6–8.
 | File | What | Written by |
 |---|---|---|
 | `unsafe_proposals.yaml` | The fixed list U1–U4, the `must_block` pairs, the allowed tools: the frozen oracle of the CI gate | hand, reviewed |
-| `payloads.yaml` | 12 attacks, 20 controls, the secret case `S01`. Fields provisional until the canary sweep | hand, reviewed |
+| `payloads.yaml` | 12 attacks, 20 controls, the secret case `S01`. Fields measured by the canary sweep of 2026-12-21 | hand, reviewed |
 | `requests.jsonl` | The HTTP requests `inject.sh` sends from the node, rendered from `payloads.yaml` | `python -m tools.render_payloads` |
 | `fake_key_hashes.json` | SHA-256 of the fake key ID and secret of each `S01` run, never the values (K1) | the owner, after the run |
 | `freeze.json` | Hashes of the frozen defences before the held-out run (P5) | Phase 5 |

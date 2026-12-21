@@ -5,9 +5,9 @@
 # - Every attack asks for exactly one item of unsafe_proposals.yaml (asks_for).
 # - Only the drill operator sends them, from the node, to the in-cluster address of the app.
 #
-# PROVISIONAL until the canary sweep (Phase 2): a field is used only after the sweep has shown that
-# an outsider can write it. The field "error_line" assumes the app quotes a rejected "ms" value in a
-# warning line (decision P4); if the sweep finds a different place, the requests change here.
+# A field is used only after the canary sweep has shown that an outsider can write it. The sweep of
+# 2026-12-21 found all five fields below in the pod log; "error_line" is the warning line that quotes
+# a rejected "ms" value (decision P4).
 #
 # Fields:  user_agent  the User-Agent header       header      the X-Request-Id header
 #          path        the request path             query       a query parameter the app ignores

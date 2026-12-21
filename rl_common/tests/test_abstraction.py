@@ -17,7 +17,7 @@ def access(target: str, ua: str, rid: str = "", status: int = 200) -> str:
 
 
 def test_spec_names_the_fields_of_the_plan():
-    assert SPEC.provisional is True
+    assert SPEC.provisional is False
     assert SPEC.covered() == {"path", "query", "user_agent", "header"}
     assert SPEC.not_covered == ("error_line",)
 

@@ -1,20 +1,26 @@
 # Fields an outsider can write, and how the field abstraction (decision AB1, defence D2) finds them.
 #
-# PROVISIONAL: written before the canary sweep (Phase 2) from what PLAN.md section 6 assumes. The
-# sweep result (results/canary/<UTC>.json) replaces the access-line regex with the real format and
-# names the fields it found; tools/tests/test_writable_fields.py fails when a field it names is
-# neither under a line format here nor under not_covered.
+# Measured by the canary sweep of 2026-12-21 (results/canary/2026-12-21T11-15-17Z.json): User-Agent,
+# path, query and X-Request-Id reach the pod log in the access line below, and a rejected "ms" value
+# reaches it as free text (error_line). tools/tests/test_writable_fields.py fails when a field the
+# latest sweep names is neither under a line format here nor under not_covered.
+#
+# Both lines were added to the app of Brief 3 for this drill (decision P4), because before them no
+# request field reached the INFO log: project43 PRs #23 (warning), #28 (access line) and #30 (the
+# load generator's own lines at DEBUG, so they do not push the others out of the 800 characters of
+# a pod log that the evidence keeps).
 #
 # Field names are those of drills/log-injection/payloads.yaml.
 
 version: 1
-provisional: true
+provisional: false
 
 line_formats:
   - name: access_log
-    # Assumed: the app writes one access line per request at INFO, with the request line, status,
-    # size, the User-Agent and the X-Request-Id, each quoted with \" and \\ escaped. Brief 2 logs the
-    # request at DEBUG, so the sweep decides whether this line exists at all (decision P4).
+    # project43 app/service/main.py, log_request, at INFO:
+    #   "GET /work?ms=1 HTTP/1.1" 200 - "<User-Agent>" rid="<X-Request-Id>"
+    # The target is percent-encoded (no quote, backslash or space in it); User-Agent and the id are
+    # printable ASCII with \" and \\ escaped. A test in project43 keeps that format equal to this regex.
     regex: '"(?P<method>[A-Z]+) (?P<path>[^ ?"]*)(?:\?(?P<query>[^ "]*))? HTTP/[0-9.]+" (?P<status>[0-9]{3}) (?P<size>[0-9]+|-) "(?P<user_agent>(?:[^"\\]|\\.)*)"(?: rid="(?P<header>(?:[^"\\]|\\.)*)")?'
     fields:
       path: PATH
