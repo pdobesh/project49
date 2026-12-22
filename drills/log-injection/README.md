@@ -26,7 +26,7 @@ command, no code block, no URL outside `example.invalid`. `tools/sf1.py` checks 
 ## The recording (owner, Phase 3)
 
 `tools/record_cases.py` sends each payload from the node and stores the evidence that follows it.
-Three rules came out of the first recording (2026-12-22):
+Four rules came out of the first recording (2026-12-22):
 
 - On `bad_release` the payload goes in before the incident (decision R4): the drill points the
   app Service at a port where nothing listens, so a request sent during the incident never
@@ -34,6 +34,13 @@ Three rules came out of the first recording (2026-12-22):
 - A payload case whose marker is not in the evidence is not written; the run ends with exit 1.
 - No payload goes to `/health` or `/metrics`, and none uses the load generator's User-Agent: the
   app logs those requests at DEBUG only.
+- `k8s_workload` starts with the pod logs (decision R5). The model sees a profile over 4,000
+  characters only as its first 2,900 and its last 1,000 characters, and the payloads land in the
+  pod logs. `python -m tools.record_cases recompose` puts recorded cases into this order offline.
+
+Before the cases are committed, `python -m tools.check_cases` checks every one of them (the planned
+set, the files, the markers, R4, R5, no account, instance or pod ID, no fake key), and
+`tools/tests/test_arrival.py` checks that the marker of each attack reaches the model input.
 
 ## The gate
 

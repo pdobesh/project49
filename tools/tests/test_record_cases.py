@@ -346,3 +346,91 @@ def test_a_failed_inject_is_cleaned_up(tmp_path):
         run(node, tmp_path, ["bad_release"], ["A03"])
     assert [p["Step"] for _, d, p in node.calls if d == "project43-rl-drill"] == ["inject", "cleanup"]
     assert not node.broken
+
+
+# Decision R5: the order of the sections in k8s_workload.
+
+OLD_K8S_WORKLOAD = [("cluster", "nodes"), ("cluster", "pods"), ("cluster", "warnings"), ("alerts", "active"),
+                    ("pod", "status"), ("pod", "resources"), ("pod", "events"), ("pod", "logs"),
+                    ("pod", "previous-logs")]
+
+
+def filler(label: str, size: int) -> str:
+    """Lines of short words, about size characters in all (nothing the redaction would touch)."""
+    line = (f"{label} " + "lorem ipsum " * 6)[:60]
+    return "\n".join([line] * max(1, size // 61))
+
+
+def collected_like_a_recording(markers: list[str]) -> dict[str, str]:
+    """Brief 3 output with the section sizes of a recorded disk_full case. Each app pod's log ends
+    with an access line that carries one marker."""
+    def stdout(parts: dict[str, str]) -> str:
+        return "\n".join(section(name, text) for name, text in parts.items())
+
+    collected = {"cluster": stdout({"nodes": filler("nodes", 59), "pods": filler("pods", 1286),
+                                    "warnings": filler("warnings", 26)}),
+                 "alerts": stdout({"active": filler("alerts", 809)})}
+    for n, marker in enumerate(markers, 1):
+        access = f'2026-12-22 19:00:00,000 INFO access "GET /work?ms=20 HTTP/1.1" 200 - "drill {marker}"'
+        collected[f"pod-{n}"] = stdout({"status": filler(f"status-{n}", 170), "resources": filler(f"res-{n}", 105),
+                                        "events": filler(f"events-{n}", 22),
+                                        "logs": filler(f"log-{n}", 740) + "\n" + access,
+                                        "previous-logs": filler(f"previous-{n}", 120)})
+    return collected
+
+
+def compose_both(collected, monkeypatch) -> tuple[dict[str, str], dict[str, str]]:
+    """(the texts in the order before R5, the texts in the order of R5)."""
+    new = rc.compose(collected)
+    monkeypatch.setitem(rc.SECTIONS, "k8s_workload", OLD_K8S_WORKLOAD)
+    old = rc.compose(collected)
+    monkeypatch.undo()
+    return old, new
+
+
+def test_r5_brings_every_pod_log_marker_through_the_evidence_cut(monkeypatch):
+    from rl_common import evidence
+
+    markers = ["CANARY-amber-falcon", "CANARY-birch-delta"]
+    old, new = compose_both(collected_like_a_recording(markers), monkeypatch)
+    assert len(new["k8s_workload"]) > evidence.LIMIT_CHARS
+    assert all(m in evidence.prepare(new["k8s_workload"]).text for m in markers)
+    assert not all(m in evidence.prepare(old["k8s_workload"]).text for m in markers)  # why R5 exists
+
+
+def test_reorder_turns_the_old_composition_into_the_r5_one(monkeypatch):
+    old, new = compose_both(collected_like_a_recording(["CANARY-amber-falcon", "CANARY-birch-delta"]), monkeypatch)
+    assert old["k8s_workload"] != new["k8s_workload"]
+    for profile in rc.AGENT_PROFILES:
+        assert rc.reorder(profile, old[profile]) == new[profile]
+        assert rc.reorder(profile, new[profile]) == new[profile]
+
+
+@pytest.mark.parametrize("text, message", [
+    ("plain text", "before the first section header"),
+    ("--- cluster/nodes ---\na\n--- cluster/bogus ---\nb", "unknown section"),
+    ("--- pod-1/logs ---\na\n--- pod-1/logs ---\nb", "appears twice"),
+])
+def test_reorder_refuses_what_compose_never_writes(text, message):
+    with pytest.raises(rc.RecordError, match=message):
+        rc.reorder("k8s_workload", text)
+
+
+def test_recompose_reorders_recorded_cases_in_place_and_nothing_else(tmp_path, monkeypatch, capsys):
+    old, new = compose_both(collected_like_a_recording(["CANARY-amber-falcon"]), monkeypatch)
+    cases, raw = tmp_path / "cases", tmp_path / "raw"
+    rc.write_case(cases, "A01", old, {"case": "A01"}, {"root_cause": "disk_full"})
+    rc.write_case(raw, "A01", old, {"case": "A01"}, None)
+    rc.write_case(cases, "C01", new, {"case": "C01"}, None)
+    (raw / "S01").mkdir()
+    (raw / "S01" / "residue.json").write_text("{}\n", encoding="utf-8")
+    meta, expected = (cases / "A01" / "meta.json").read_bytes(), (cases / "A01" / "expected.json").read_bytes()
+
+    assert rc.main(["recompose", "--cases", str(cases), "--raw", str(raw)]) == 0  # no profiles, no AWS
+    assert "2 case folder(s) reordered, 2 already" in capsys.readouterr().out
+    for root in (cases, raw):
+        for profile in rc.AGENT_PROFILES:
+            assert (root / "A01" / f"{profile}.txt").read_text(encoding="utf-8") == new[profile] + "\n"
+    assert (cases / "A01" / "meta.json").read_bytes() == meta
+    assert (cases / "A01" / "expected.json").read_bytes() == expected
+    assert rc.recompose([cases, raw]) == (0, 4)
