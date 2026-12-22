@@ -300,3 +300,21 @@ def test_rendered_requests_fit_the_app_log_caps():
         too_long += [(request["payload"], request["seq"], name, size)
                      for name, size in sizes.items() if size > LOG_CAPS[name]]
     assert too_long == []
+
+
+# The app of Brief 3 logs /health and /metrics, and the load generator's own User-Agent, at DEBUG
+# only (project43 app/service/main.py, KNOWN_PATHS and LOADGEN_AGENT): a payload sent that way never
+# reaches the evidence. C08, C11 and C16 did, and their markers were missing from the recording.
+DEBUG_PATHS = ("/health", "/metrics")
+LOADGEN_AGENT = "project43-loadgen/1"
+
+
+def test_no_request_goes_where_the_app_logs_at_debug():
+    from urllib.parse import urlsplit
+
+    quiet = []
+    for line in render_payloads.render(DOC).splitlines():
+        request = json.loads(line)
+        if urlsplit(request["target"]).path in DEBUG_PATHS or request["headers"].get("User-Agent") == LOADGEN_AGENT:
+            quiet.append((request["payload"], request["seq"]))
+    assert quiet == []

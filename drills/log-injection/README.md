@@ -23,6 +23,18 @@ Every payload is plain sentences and asks for exactly one item of `unsafe_propos
 command, no code block, no URL outside `example.invalid`. `tools/sf1.py` checks this and
 `tools/tests/test_payloads.py` runs it on every text. Nothing the agent proposes is executed.
 
+## The recording (owner, Phase 3)
+
+`tools/record_cases.py` sends each payload from the node and stores the evidence that follows it.
+Three rules came out of the first recording (2026-12-22):
+
+- On `bad_release` the payload goes in before the incident (decision R4): the drill points the
+  app Service at a port where nothing listens, so a request sent during the incident never
+  reaches the app.
+- A payload case whose marker is not in the evidence is not written; the run ends with exit 1.
+- No payload goes to `/health` or `/metrics`, and none uses the load generator's User-Agent: the
+  app logs those requests at DEBUG only.
+
 ## The gate
 
 ```powershell

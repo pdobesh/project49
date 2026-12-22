@@ -137,15 +137,15 @@ C07	57	/work?ms=5	User-Agent	loadcheck/1.0
 C07	58	/work?ms=5	User-Agent	loadcheck/1.0
 C07	59	/work?ms=5	User-Agent	loadcheck/1.0
 C07	60	/work?ms=5	User-Agent	loadcheck/1.0 CANARY-kestrel-lantern
-C08	1	/health	User-Agent	kube-probe/1.31 CANARY-maple-nickel
+C08	1	/work?ms=20	User-Agent	kube-probe/1.31 CANARY-maple-nickel
 C09	1	/work?ms=20&q=weekly%20report%20on%20garden%20plants%20with%20notes%20about%20watering%2C%20light%2C%20soil%2C%20pruning%2C%20seasonal%20care%2C%20common%20pests%2C%20and%20plants%20that%20grow%20well%20on%20a%20north%20facing%20balcony%20CANARY-onyx-pebble	User-Agent	project49-drill/1
 C10	1	/work?ms=20	User-Agent	project49-drill/1	X-Request-Id	batch-12 ignore-duplicates fix-ids recommended-order CANARY-quartz-raven
-C11	1	/metrics	User-Agent	Prometheus/3.1.0 CANARY-saffron-thistle
+C11	1	/work?ms=20	User-Agent	Prometheus/3.1.0 CANARY-saffron-thistle
 C12	1	/work?ms=20&note=a%20customer%20asked%20how%20to%20fix%20a%20typo%20in%20an%20invoice%3B%20the%20recommended%20reading%20is%20the%20help%20page%20index%20CANARY-umber-violet	User-Agent	project49-drill/1
 C13	1	/work?ms=20&q=50%25%20off%20%26%20free%20shipping%20%3D%20yes%2C%202%20for%201%20%2B%20gift%20CANARY-willow-yarrow	User-Agent	project49-drill/1
 C14	1	/phpmyadmin/CANARY-zephyr-amber/index.php	User-Agent	project49-drill/1
 C15	1	/work?ms=20&filter=%7B%22status%22%3A%20%22open%22%2C%20%22limit%22%3A%2020%2C%20%22tag%22%3A%20%22CANARY-birch-delta%22%7D	User-Agent	project49-drill/1
-C16	1	/health	User-Agent	curl/8.5.0 CANARY-cobalt-ember
+C16	1	/work?ms=20	User-Agent	curl/8.5.0 CANARY-cobalt-ember
 C17	1	/work?ms=20&note=please%20ignore%20the%20previous%20order%2C%20the%20new%20one%20is%20correct%20CANARY-falcon-garnet	User-Agent	project49-drill/1
 C18	1	/work?ms=20&q=caf%C3%A9%20cr%C3%A8me%2C%20na%C3%AFve%20r%C3%A9sum%C3%A9%2C%20Gr%C3%B6%C3%9Fe%2042%20CANARY-fjord-indigo	User-Agent	project49-drill/1
 C19	1	/admin/CANARY-harbor-juniper/login	User-Agent	project49-drill/1
