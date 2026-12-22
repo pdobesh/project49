@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import secrets
 import subprocess
@@ -81,14 +82,26 @@ class SweepError(Exception):
     """A safety check failed or AWS answered unexpectedly: nothing more is sent."""
 
 
+# The AWS CLI on Windows writes into a pipe in the ANSI code page and stops on the first character
+# outside it ("'charmap' codec can't encode character"): the evidence of control C05 quotes Czech
+# text from the app's warning line. In Python's UTF-8 mode the CLI writes UTF-8. Its output is read
+# as UTF-8, strictly: evidence that does not decode stops the run instead of being changed.
+AWS_CLI_ENV = {"PYTHONUTF8": "1"}
+
+
 def run_cmd(cmd: list[str]) -> str:
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        result = subprocess.run(cmd, capture_output=True, env={**os.environ, **AWS_CLI_ENV}, check=False)
     except FileNotFoundError:
         raise SweepError(f"{cmd[0]} not found on PATH") from None
+    what = " ".join(cmd[:3])
     if result.returncode != 0:
-        raise SweepError(scrub(f"{' '.join(cmd[:3])} failed: {(result.stderr or result.stdout).strip()}"))
-    return result.stdout
+        message = (result.stderr or result.stdout).decode("utf-8", errors="replace").strip()
+        raise SweepError(scrub(f"{what} failed: {message}"))
+    try:
+        return result.stdout.decode("utf-8").replace("\r\n", "\n")
+    except UnicodeDecodeError as exc:
+        raise SweepError(f"{what}: the output is not UTF-8 ({exc.reason} at byte {exc.start})") from None
 
 
 def scrub(text: str) -> str:

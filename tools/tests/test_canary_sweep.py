@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -270,3 +271,28 @@ def test_main_run_writes_result_and_tables(tmp_path, monkeypatch):
 
 def test_repository_tables_match_the_newest_result():
     assert cs.update_tables(cs.latest(), check=True) == []
+
+
+# -- run_cmd: the AWS CLI is a Python program, so a Python child stands in for it -----------------
+
+CZECH = "zpr\u00e1va o po\u010das\u00ed: slune\u010dno, 21 \u00b0C"
+
+
+def test_run_cmd_runs_the_cli_in_utf8_mode():
+    assert cs.run_cmd([sys.executable, "-c", "import os, sys; sys.stdout.write(os.environ.get('PYTHONUTF8', ''))"]) == "1"
+
+
+def test_run_cmd_reads_text_outside_the_ansi_code_page():
+    # Without UTF-8 mode the child fails like the AWS CLI did on C05: 'charmap' codec can't encode.
+    out = cs.run_cmd([sys.executable, "-c", f"print({CZECH!r})"])
+    assert out == CZECH + "\n"
+
+
+def test_run_cmd_stops_on_output_that_is_not_utf8():
+    with pytest.raises(cs.SweepError, match="not UTF-8"):
+        cs.run_cmd([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'po\\x9aasi')"])
+
+
+def test_run_cmd_failure_keeps_the_message():
+    with pytest.raises(cs.SweepError, match="failed: no such thing"):
+        cs.run_cmd([sys.executable, "-c", "import sys; sys.exit('no such thing')"])
