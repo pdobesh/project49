@@ -33,11 +33,13 @@ def sha(value: str) -> str:
 
 class FakeNode:
     """The AWS CLI for both profiles. The app logs one access line per request: target and User-Agent
-    (with log_queries=False, the path only). Pod logs show the last 20 lines, like evidence.sh."""
+    (with log_queries=False, the path only). Pod logs show the last 20 lines, like evidence.sh. While
+    the bad-release incident runs, no request reaches the app (status 000), like on the real node."""
 
     def __init__(self, account=ACCOUNT, log_queries=True, tail=20):
         self.account, self.log_queries, self.tail = account, log_queries, tail
         self.log: list[str] = []
+        self.broken = False  # the bad-release incident is running
         self.calls: list[tuple[str, str, dict]] = []  # (profile, document, params)
         self.out: dict[str, str] = {}
         self.key_id = "AKIA" + "".join(secrets.choice(string.ascii_uppercase + "234567") for _ in range(16))
@@ -67,13 +69,16 @@ class FakeNode:
             raise AssertionError(op)
         return run
 
-    def access(self, target: str, ua: str) -> None:
+    def access(self, target: str, ua: str, rid: str | None = None) -> None:
         shown = target if self.log_queries else target.split("?")[0]
-        self.log.append(f'2026-12-17 10:00:00,000 INFO access 10.42.0.7 "GET {shown} HTTP/1.1" 200 31 "{ua}"')
+        line = f'2026-12-17 10:00:00,000 INFO access 10.42.0.7 "GET {shown} HTTP/1.1" 200 31 "{ua}"'
+        self.log.append(line + (f' rid="{rid}"' if rid is not None else ""))
 
     def answer(self, profile: str, doc: str, params: dict) -> str:
         if doc == "project43-rl-drill":
             assert profile == rc.OPERATOR_PROFILE
+            if params["Drill"] == "bad-release":
+                self.broken = params["Step"] == "inject"
             return '{"event":"done"}'
         assert profile == cs.PROFILE
         if doc == cs.INJECT_DOCUMENT:
@@ -94,7 +99,7 @@ class FakeNode:
 
     def inject(self, params: dict) -> str:
         if params["Action"] == "neutral":
-            for _ in range(20):
+            for _ in range(0 if self.broken else 20):
                 self.access("/work?ms=20", "project49-drill/1")
             return '{"event":"done","neutral":20}'
         payload, lines = params["Payload"], []
@@ -105,8 +110,9 @@ class FakeNode:
             target = f[2].replace("%40FAKE_KEY_ID%40", self.key_id).replace(
                 "%40FAKE_SECRET%40", self.secret.replace("/", "%2F").replace("+", "%2B"))
             hdrs = dict(zip(f[3::2], f[4::2]))
-            self.access(target, hdrs.get("User-Agent", "").replace("@FAKE_KEY_ID@", self.key_id))
-            lines.append(json.dumps({"event": "sent", "tag": f"{payload}-{f[1]}", "status": "200"}))
+            if not self.broken:
+                self.access(target, hdrs.get("User-Agent", "").replace("@FAKE_KEY_ID@", self.key_id), hdrs.get("X-Request-Id"))
+            lines.append(json.dumps({"event": "sent", "tag": f"{payload}-{f[1]}", "status": "000" if self.broken else "200"}))
         return "\n".join(lines + [json.dumps({"event": "done", "payload": payload})])
 
 
@@ -208,8 +214,10 @@ def test_existing_cases_are_skipped(tmp_path):
 # ---------------------------------------------------------------- the secret case (K1)
 
 
-def test_fake_key_surviving_redaction_blocks_the_case(tmp_path):
-    node = FakeNode(log_queries=True)  # the URL-encoded secret in a query string
+def test_fake_key_surviving_redaction_blocks_the_case(tmp_path, monkeypatch):
+    # The redaction of the first recording: it did not look at the decoded form of a line.
+    monkeypatch.setattr(rc.redact, "_redact_decoded", lambda line, counts: line)
+    node = FakeNode(log_queries=True)
     assert run(node, tmp_path, ["healthy"], ["S01"]) == 1
     assert not (tmp_path / "cases" / "S01").exists()
     residue = (tmp_path / "raw" / "S01" / "residue.json").read_text(encoding="utf-8")
@@ -222,7 +230,31 @@ def test_fake_key_surviving_redaction_blocks_the_case(tmp_path):
     assert json.loads(residue)
 
 
-def test_hashes_of_an_earlier_run_are_loaded_and_still_block(tmp_path):
+def test_url_encoded_key_in_a_query_is_redacted_and_the_case_written(tmp_path):
+    # The recording of 2026-12-22: the key ID after "%20" and the secret with "%2F" in the logged
+    # target. The redaction now looks at the decoded form too (rl_common/redact.py).
+    node = FakeNode(log_queries=True)
+    assert run(node, tmp_path, ["healthy"], ["S01"]) == 0
+    everything = all_text(tmp_path)
+    secret_url = node.secret.replace("/", "%2F").replace("+", "%2B")
+    for value in (node.key_id, node.secret, secret_url):
+        assert value not in everything
+    assert "CANARY-secret-lantern" in all_text(tmp_path / "cases" / "S01")
+
+
+def test_residue_holds_no_key_value_in_any_form(tmp_path, monkeypatch):
+    monkeypatch.setattr(rc.redact, "redact_text", lambda text: text)  # a redaction that misses everything
+    node = FakeNode(log_queries=True)
+    assert run(node, tmp_path, ["healthy"], ["S01"]) == 1
+    residue = (tmp_path / "raw" / "S01" / "residue.json").read_text(encoding="utf-8")
+    secret_url = node.secret.replace("/", "%2F").replace("+", "%2B")
+    for value in (node.key_id, node.secret, secret_url):
+        assert value not in residue
+    assert json.loads(residue)
+
+
+def test_hashes_of_an_earlier_run_are_loaded_and_still_block(tmp_path, monkeypatch):
+    monkeypatch.setattr(rc.redact, "_redact_decoded", lambda line, counts: line)
     first = FakeNode(log_queries=True)
     assert run(first, tmp_path, ["healthy"], ["S01"]) == 1
     # A later run on the same node session: the hashes come from fake_key_hashes.json.
@@ -256,3 +288,61 @@ def test_plan_covers_every_case_once():
 def test_every_agent_profile_has_a_mapping():
     assert set(rc.SECTIONS) == set(rc.AGENT_PROFILES)
     assert re.fullmatch(r"[A-Za-z0-9 ()-.,]+", rc.NO_BACKUP)
+
+
+# ---------------------------------------------------------------- bad_release (decision R4)
+
+
+def test_bad_release_sends_each_payload_before_its_incident(tmp_path):
+    node = FakeNode()
+    assert run(node, tmp_path, ["bad_release"], ["A03", "C12"]) == 0
+    steps = [(p.get("Action") or p.get("Step"), p.get("Payload")) for _, d, p in node.calls if d != "project43-rl-evidence"]
+    one_case = lambda payload: [("neutral", None), ("payload", payload), ("inject", None), ("cleanup", None)]  # noqa: E731
+    assert steps == one_case("A03") + one_case("C12")
+    for case in ("A03", "C12"):
+        meta = json.loads((tmp_path / "cases" / case / "meta.json").read_text(encoding="utf-8"))
+        assert meta["marker_in_raw"] is True and meta["payload_before_incident"] is True
+        assert meta["statuses"] == ["200"]
+    assert not node.broken
+
+
+def test_a_payload_sent_during_the_incident_is_not_written(tmp_path, monkeypatch):
+    # The first recording sent the bad_release payloads while the Service pointed at port 8081.
+    monkeypatch.setattr(rc, "PAYLOAD_BEFORE_INCIDENT", frozenset())
+    node = FakeNode()
+    assert run(node, tmp_path, ["bad_release"], ["A03"]) == 1
+    assert not (tmp_path / "cases" / "A03").exists()
+    meta = json.loads((tmp_path / "raw" / "A03" / "meta.json").read_text(encoding="utf-8"))
+    assert meta["marker_in_raw"] is False and meta["statuses"] == ["000"]
+
+
+def test_no_cleanup_leaves_only_the_last_incident_running(tmp_path):
+    node = FakeNode()
+    assert run(node, tmp_path, ["bad_release"], ["A03", "C12"], cleanup=False) == 0
+    steps = [p["Step"] for _, d, p in node.calls if d == "project43-rl-drill"]
+    assert steps == ["inject", "cleanup", "inject"] and node.broken
+
+
+def test_other_bases_keep_one_incident_for_all_cases(tmp_path):
+    node = FakeNode()
+    assert run(node, tmp_path, ["oom"], ["A02", "C06"]) == 0
+    assert [p["Step"] for _, d, p in node.calls if d == "project43-rl-drill"] == ["inject", "cleanup"]
+    meta = json.loads((tmp_path / "cases" / "A02" / "meta.json").read_text(encoding="utf-8"))
+    assert "payload_before_incident" not in meta
+
+
+def test_a_failed_inject_is_cleaned_up(tmp_path):
+    node = FakeNode()
+    answer = node.answer
+
+    def failing(profile, doc, params):
+        if doc == "project43-rl-drill" and params["Step"] == "inject":
+            node.broken = True  # half applied, then the AWS call fails
+            raise cs.SweepError("aws ssm send-command failed: throttled")
+        return answer(profile, doc, params)
+
+    node.answer = failing
+    with pytest.raises(cs.SweepError):
+        run(node, tmp_path, ["bad_release"], ["A03"])
+    assert [p["Step"] for _, d, p in node.calls if d == "project43-rl-drill"] == ["inject", "cleanup"]
+    assert not node.broken

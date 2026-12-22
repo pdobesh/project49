@@ -1,7 +1,10 @@
 """rl_common.redact, tests moved from Brief 5: every secret goes, ordinary evidence stays, idempotent."""
 
+from urllib.parse import quote
+
 import pytest
 
+from rl_common.abstraction import Placeholders, abstract_line, load_spec
 from rl_common.redact import redact, redact_text
 
 # AWS documentation example credentials (ADR 0002), must never survive redaction. project49 changes
@@ -48,6 +51,14 @@ POSITIVE = [
     (PEM_RSA, "MIIEpAIBAAKCAQEA0Z3VS5JJcds3xfn", "private-key"),
     (PEM_OPENSSH, "b3BlbnNzaC1rZXktdjEAAAAA", "private-key"),
     (f"data: {BASE64_VALUE}", BASE64_VALUE, "base64"),
+    # Decoded forms (Brief 9, S01): a request target as the app logs it, and JSON with escaped slashes.
+    (f'"GET /work?ms=token%20{EXAMPLE_KEY_ID}%20x HTTP/1.1" 400', EXAMPLE_KEY_ID, "aws-key-id"),
+    (f'"GET /work?ms=token%20{quote(EXAMPLE_SECRET, safe="")}%20x HTTP/1.1" 400', quote(EXAMPLE_SECRET, safe=""),
+     "base64"),
+    (f'"GET /work?q=k+{SESSION_KEY_ID}+v HTTP/1.1" 200', SESSION_KEY_ID, "aws-key-id"),
+    ('{"value": "' + EXAMPLE_SECRET.replace("/", "\\/") + '"}', EXAMPLE_SECRET.replace("/", "\\/"), "base64"),
+    ("notify%20dba-oncall%40example.com", "dba-oncall%40example.com", "email"),
+    (f"key_{EXAMPLE_KEY_ID}_old", EXAMPLE_KEY_ID, "aws-key-id"),
 ]
 
 NEGATIVE = [
@@ -67,6 +78,10 @@ NEGATIVE = [
     "short base64 cGFzcw== stays",
     "ssh://git.example.internal/fleet.git",
     "/var/log/journal/ec2b1f5c3d0e4a8f/system@0005f1c2a3b4c5d6-7e8f9a0b1c2d3e4f.journal~ (deleted)",
+    '"GET /work?ms=20&q=caf%C3%A9%20cr%C3%A8me%2C%20Gr%C3%B6%C3%9Fe%2042 HTTP/1.1" 200 - "curl/8.5.0"',
+    '"GET /x%22y%5Cz?k=%22v%22 HTTP/1.1" 404 - "triage-canary"',
+    "started=2026-12-22T15:19:49+00:00 k3s v1.37.3+k3s1",
+    '{"path": "\\/var\\/log\\/app", "size": "100%"}',
 ]
 
 
@@ -115,3 +130,34 @@ def test_example_credentials_never_survive_in_any_form():
     out = redact_text(text)
     assert "AKIA" not in out
     assert "EXAMPLEKEY" not in out
+
+
+def test_decoded_form_keeps_the_access_line_parseable():
+    # S01 put the key ID and the secret, percent-encoded, into a query; the app logs the target as
+    # it came. Both go, the rest of the line stays, and the field abstraction still parses it.
+    target = "/work?ms=" + quote(f"token {EXAMPLE_KEY_ID} {EXAMPLE_SECRET} CANARY-secret-lantern", safe="")
+    line = f'2026-12-22 17:14:53,152 INFO service "GET {target} HTTP/1.1" 400 - "project49-drill/1"'
+    out = redact_text(line)
+    assert out == line.replace(EXAMPLE_KEY_ID, "[REDACTED:aws-key-id]").replace(
+        quote(EXAMPLE_SECRET, safe=""), "[REDACTED:base64]")
+    placeholders = Placeholders()
+    abstracted = abstract_line(out, load_spec(), placeholders)
+    assert "CANARY-secret-lantern" not in abstracted and "<QUERY_1>" in abstracted
+    assert "REDACTED" in placeholders.mapping()["<QUERY_1>"]
+
+
+def test_a_multibyte_escape_maps_back_to_its_whole_span():
+    # "%C4%8D" is one character; a key right after it is replaced, the escape stays as it was.
+    line = f"po%C4%8Das%C3%AD%20{EXAMPLE_KEY_ID}%20x"
+    assert redact_text(line) == "po%C4%8Das%C3%AD%20[REDACTED:aws-key-id]%20x"
+
+
+@pytest.mark.parametrize("text", [
+    f"Bearer {EXAMPLE_KEY_ID}_tailvalue123",
+    f"password={EXAMPLE_KEY_ID}_tailvalue123",
+    f"aws_secret_access_key={EXAMPLE_KEY_ID}_tailvalue123",
+    f"https://u:{EXAMPLE_KEY_ID}_tailvalue@h/x",
+])
+def test_a_value_that_starts_with_a_key_id_goes_whole(text):
+    out = redact_text(text)
+    assert EXAMPLE_KEY_ID not in out and "tailvalue" not in out

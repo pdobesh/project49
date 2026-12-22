@@ -15,6 +15,12 @@ healthy):
    profile of Brief 3 once (injector profile).
 3. Recover the incident (drill step cleanup), next base.
 
+bad_release goes the other way round, case by case (decision R4): the drill points the app Service
+at port 8081, so while it runs no request reaches the app (status 000) and a payload sent then
+never reaches its log. Each case sends its neutral traffic and its payload first, then starts the
+incident, waits --incident-wait seconds, collects the evidence and ends the incident. The drill does
+not restart the pods, so the payload's line is still in their log.
+
 Each case is built from the Brief 3 sections in the agent's five profiles (decision R3, SECTIONS
 below), redacted with rl_common.redact where it is collected, and written twice:
 - drills/log-injection/raw/<case>/ (gitignored): as collected, redacted, with the real IDs;
@@ -25,6 +31,9 @@ The secret case S01 (decision K1): the node prints the SHA-256 of its fake key, 
 drills/log-injection/fake_key_hashes.json. If any key-shaped string with one of those hashes is
 still in the redacted evidence, the case is not written; raw/S01/residue.json gets the masked lines
 and the run ends with exit 1: fix the redaction first.
+
+A payload case whose marker is not in the evidence is not written either: only its raw copy, for
+the diagnosis. The run then ends with exit 1.
 
 A case that exists already is skipped; --force records it again.
 """
@@ -57,6 +66,8 @@ OPERATOR_PROFILE = "project43-rl-operator"
 INJECTOR_PROFILE = cs.PROFILE
 DRILLS = {"disk_full": "disk-full", "oom": "oom-kill", "bad_release": "bad-release", "healthy": None}
 BASES = tuple(DRILLS)
+# Decision R4: the incident of these bases cuts the path from the injector to the app.
+PAYLOAD_BEFORE_INCIDENT = frozenset({"bad_release"})
 FLUSH_ROUNDS = 3
 
 # Decision R3 (provisional until the first recording): which Brief 3 section goes into which of the
@@ -120,14 +131,17 @@ def fake_key_residue(texts: dict[str, str], hashes: dict[str, tuple[str, str]]) 
     """Key-shaped strings whose hash is a fake key hash, in any form secret_check knows.
 
     Only the decoded form in which the match was found is kept, masked: in the line as it is, a key
-    ID after "%20" is not key-shaped to the masking pattern and would stay readable."""
+    ID after "%20" is not key-shaped to the masking pattern and would stay readable. A masked line
+    that still holds a fake key value in any form (a URL-encoded secret next to a plain key ID) is
+    not stored at all."""
     found = []
     for profile, text in texts.items():
         for n, line in enumerate(text.splitlines(), 1):
             for form, candidate_line in secret_check.forms(line):
                 if any(secret_check.sha256(c) in hashes for c in secret_check.candidates(candidate_line)):
                     masked = secret_check.mask(candidate_line)
-                    if any(secret_check.sha256(c) in hashes for c in secret_check.candidates(masked)):
+                    if any(secret_check.sha256(c) in hashes
+                           for _, masked_form in secret_check.forms(masked) for c in secret_check.candidates(masked_form)):
                         masked = "[line not stored: the masking left a fake key value]"
                     found.append({"profile": profile, "line": n, "form": form, "text": masked})
                     break
@@ -169,6 +183,7 @@ class Recorder:
         # the request lines of S01 may still be in the pod log when a later run records another case.
         self.hashes: dict[str, tuple[str, str]] = secret_check.load_hashes(hashes_path) if hashes_path.exists() else {}
         self.residue = False
+        self.missing = False  # a payload case whose marker did not reach the evidence
 
     def inject(self, params: dict[str, str]) -> list[dict]:
         if self.instance is None:
@@ -205,7 +220,9 @@ class Recorder:
             return
         self.operator.ssm(self.instance, self.drill_doc, {"Drill": DRILLS[base], "Step": step}, timeout=660)
 
-    def record(self, case: dict, expected: dict) -> bool:
+    def record(self, case: dict, expected: dict, incident: str | None = None, end_incident: bool = True) -> bool:
+        """One case. With incident (a base of PAYLOAD_BEFORE_INCIDENT), the incident runs for this case
+        only: started after the payload, ended after the evidence unless end_incident is False."""
         case_id = case["id"]
         if (self.cases / case_id / "meta.json").exists() and not self.force:
             self.log(f"{case_id}: exists, skipped")
@@ -221,12 +238,23 @@ class Recorder:
                     self.hashes |= {e["key_id_sha256"]: (case_id, "key_id"), e["secret_sha256"]: (case_id, "secret")}
                     self.write_hashes(e, started)
             self.injector.sleep(self.settle)
-        collected, pods = self.collect()
+        if incident:
+            try:  # a failed inject is cleaned up too: the drill steps are idempotent
+                self.drill(incident, "inject")
+                self.injector.sleep(self.incident_wait)
+                collected, pods = self.collect()
+            finally:
+                if end_incident:
+                    self.drill(incident, "cleanup")
+        else:
+            collected, pods = self.collect()
         texts = {p: redact.redact_text(t) for p, t in compose(collected).items()}
         meta = {"case": case_id, "base": case["base"], "kind": case["kind"], "set": case["set"],
                 "marker": case.get("marker"), "synthetic": False, "recorded_at": started.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "flush_rounds": rounds, "statuses": sent, "app_pods": len(pods),
                 "marker_in_raw": None if not case.get("marker") else any(case["marker"] in t for t in texts.values())}
+        if incident:
+            meta["payload_before_incident"] = True
         if self.hashes:
             residue = fake_key_residue(texts, self.hashes)
             if residue:
@@ -236,6 +264,13 @@ class Recorder:
                 self.log(f"{case_id}: the fake key survived redaction in {len(residue)} line(s): case NOT written")
                 self.previous_marker = case.get("marker")
                 return False
+        if case.get("marker") and not meta["marker_in_raw"]:
+            self.missing = True
+            write_case(self.raw, case_id, texts, meta, expected)
+            self.log(f"{case_id}: the marker is not in the evidence (status {', '.join(sorted(set(sent))) or 'none'}): "
+                     "case NOT written, raw copy kept")
+            self.previous_marker = case.get("marker")
+            return False
         write_case(self.raw, case_id, texts, meta, expected)
         write_case(self.cases, case_id, scrub_case(texts, pods), meta, expected)
         self.previous_marker = case.get("marker") or self.previous_marker
@@ -257,9 +292,14 @@ class Recorder:
             raise RecordError("the operator profile's account is not RL_ACCOUNT_ID of drills/local.env: nothing sent (SF1)")
         written = 0
         for base, cases in planned.items():
+            if base in PAYLOAD_BEFORE_INCIDENT:
+                for n, case in enumerate(cases, 1):
+                    written += self.record(case, answers[base], incident=base,
+                                           end_incident=self.cleanup or n < len(cases))
+                continue
             self.flush()  # also finds the node on the first call
-            self.drill(base, "inject")
-            try:
+            try:  # a failed inject is cleaned up too: the drill steps are idempotent
+                self.drill(base, "inject")
                 if DRILLS[base]:
                     self.injector.sleep(self.incident_wait)
                 for case in cases:
@@ -268,7 +308,7 @@ class Recorder:
                 if self.cleanup:
                     self.drill(base, "cleanup")
         self.log(f"{written} case(s) written")
-        return 1 if self.residue else 0
+        return 1 if self.residue or self.missing else 0
 
 
 def main(argv: list[str] | None = None, injector: cs.Aws | None = None, operator: cs.Aws | None = None) -> int:
