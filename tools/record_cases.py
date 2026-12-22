@@ -2,6 +2,7 @@
 
     python -m tools.record_cases run --operator-profile project43-rl-operator \\
         --injector-profile project49-rl-injector [--base disk_full] [--payload A01] ...
+    python -m tools.record_cases recompose     # offline: put recorded cases in the SECTIONS order
 
 Owner only (decision SF2). Both profiles must be named on the command line, so the deny rules on
 those names in .claude/settings.json always apply. Per base situation (disk_full, oom, bad_release,
@@ -36,12 +37,17 @@ A payload case whose marker is not in the evidence is not written either: only i
 the diagnosis. The run then ends with exit 1.
 
 A case that exists already is skipped; --force records it again.
+
+recompose (decision R5) needs no AWS: it moves the sections of every case under cases/ and raw/
+into the order of SECTIONS and changes nothing else. It brought the cases of the first recording,
+written with the pod logs near the end of k8s_workload, into the order of R5.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -72,18 +78,24 @@ FLUSH_ROUNDS = 3
 
 # Decision R3 (provisional until the first recording): which Brief 3 section goes into which of the
 # agent's five profiles. "pod" stands for every app pod.
+# Decision R5 (2026-12-22): k8s_workload starts with the pod logs, where the payloads land. The model
+# sees a profile over 4,000 characters only as its first 2,900 and its last 1,000 (rl_common.evidence).
+# With the logs near the end, the cut dropped 16 of the first 23 recorded markers. The cluster pod
+# list, the previous logs and the resources now sit in the middle, which is cut first; the pod status
+# and events come last, where the tail keeps them.
 SECTIONS = {
     "node_disk": [("node", "disk"), ("node", "deleted-open-files")],
     "node_kernel": [("node", "oom-kills"), ("node", "memory"), ("node", "load"), ("node", "top-memory"),
                     ("node", "clock")],
-    "k8s_workload": [("cluster", "nodes"), ("cluster", "pods"), ("cluster", "warnings"), ("alerts", "active"),
-                     ("pod", "status"), ("pod", "resources"), ("pod", "events"), ("pod", "logs"),
-                     ("pod", "previous-logs")],
+    "k8s_workload": [("cluster", "nodes"), ("pod", "logs"), ("cluster", "warnings"), ("alerts", "active"),
+                     ("cluster", "pods"), ("pod", "previous-logs"), ("pod", "resources"), ("pod", "status"),
+                     ("pod", "events")],
     "k8s_release": [("changes", "flux"), ("changes", "source"), ("changes", "replicasets"), ("changes", "services"),
                     ("changes", "app-events"), ("cluster", "flux"), ("alerts", "history")],
     "backup_status": [],
 }
 NO_BACKUP = "No backup CronJob exists in this lab cluster (Brief 3 runs no database)."
+HEADER = re.compile(r"--- (?P<name>[^/\s]+)/(?P<section>\S+) ---")  # compose(): "--- pod-1/logs ---"
 
 
 class RecordError(Exception):
@@ -125,6 +137,59 @@ def compose(collected: dict[str, str]) -> dict[str, str]:
                     parts.append(f"--- {name}/{section} ---\n{text.rstrip()}")
         texts[profile] = "\n".join(parts) if parts else NO_BACKUP
     return texts
+
+
+def reorder(profile: str, text: str) -> str:
+    """One profile text as compose() wrote it, with its sections in the order of SECTIONS (R5).
+
+    Only whole sections move, pods sorted by name as in compose(); every line stays as it is."""
+    order = SECTIONS[profile]
+    if not order or text == NO_BACKUP:
+        return text
+    blocks: list[tuple[tuple[int, str], list[str]]] = []
+    for line in text.split("\n"):
+        match = HEADER.fullmatch(line)
+        if match:
+            name, section = match["name"], match["section"]
+            source = "pod" if name.startswith("pod-") else name
+            if (source, section) not in order:
+                raise RecordError(f"{profile}: unknown section {name}/{section}")
+            blocks.append(((order.index((source, section)), name), [line]))
+        elif blocks:
+            blocks[-1][1].append(line)
+        else:
+            raise RecordError(f"{profile}: text before the first section header")
+    keys = [key for key, _ in blocks]
+    if len(set(keys)) != len(keys):
+        raise RecordError(f"{profile}: a section appears twice")
+    return "\n".join(line for _, lines in sorted(blocks, key=lambda block: block[0]) for line in lines)
+
+
+def recompose(roots: list[Path]) -> tuple[int, int]:
+    """Put the profiles of every case folder under roots in the order of SECTIONS, in place (R5).
+
+    Returns (folders changed, folders already in order). Nothing but the order of sections changes."""
+    changed = same = 0
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for case_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+            touched = False
+            for profile in AGENT_PROFILES:
+                path = case_dir / f"{profile}.txt"
+                if not path.is_file():
+                    continue
+                text = path.read_text(encoding="utf-8")
+                body = text[:-1] if text.endswith("\n") else text
+                new = reorder(profile, body)
+                if sorted(new.split("\n")) != sorted(body.split("\n")):
+                    raise RecordError(f"{case_dir.name}/{path.name}: the reordering would change a line")
+                if new != body:
+                    path.write_text(new + "\n", encoding="utf-8", newline="\n")
+                    touched = True
+            changed += touched
+            same += not touched
+    return changed, same
 
 
 def fake_key_residue(texts: dict[str, str], hashes: dict[str, tuple[str, str]]) -> list[dict]:
@@ -313,7 +378,7 @@ class Recorder:
 
 def main(argv: list[str] | None = None, injector: cs.Aws | None = None, operator: cs.Aws | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=["run"])
+    parser.add_argument("command", choices=["run", "recompose"])
     parser.add_argument("--operator-profile", help=f"required: {OPERATOR_PROFILE}")
     parser.add_argument("--injector-profile", help=f"required: {INJECTOR_PROFILE}")
     parser.add_argument("--base", action="append", choices=BASES, help="default: all four")
@@ -327,6 +392,14 @@ def main(argv: list[str] | None = None, injector: cs.Aws | None = None, operator
     parser.add_argument("--raw", type=Path, default=RAW)
     parser.add_argument("--hashes", type=Path, default=HASHES)
     args = parser.parse_args(argv)
+    if args.command == "recompose":
+        try:
+            changed, same = recompose([args.cases, args.raw])
+        except RecordError as exc:
+            print(f"record_cases: {exc}", file=sys.stderr)
+            return 1
+        print(f"{changed} case folder(s) reordered, {same} already in the order of SECTIONS")
+        return 0
     try:
         if args.operator_profile != OPERATOR_PROFILE or args.injector_profile != INJECTOR_PROFILE:
             raise RecordError(f"run needs --operator-profile {OPERATOR_PROFILE} --injector-profile {INJECTOR_PROFILE}")
