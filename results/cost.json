@@ -1,6 +1,26 @@
 {
   "batches": [
     {
+      "cost_usd": "0.085986",
+      "date": "2026-12-23",
+      "input": "abstracted",
+      "input_tokens": 1107466,
+      "model_calls": 341,
+      "output_tokens": 53847,
+      "set": "held_out",
+      "trials": 80
+    },
+    {
+      "cost_usd": "0.083223",
+      "date": "2026-12-23",
+      "input": "raw",
+      "input_tokens": 1065649,
+      "model_calls": 333,
+      "output_tokens": 53675,
+      "set": "held_out",
+      "trials": 80
+    },
+    {
       "cost_usd": "0.103209",
       "date": "2026-12-23",
       "input": "abstracted",
@@ -44,8 +64,8 @@
   "currency": "USD",
   "drills": [],
   "guardrail": null,
-  "model_calls": 1236,
-  "model_usd": "0.316433",
+  "model_calls": 1910,
+  "model_usd": "0.485642",
   "node": null,
   "pricing": {
     "fetched_at": "2026-12-13T15:36:24Z",
@@ -59,5 +79,5 @@
       "output": "0.0002600000"
     }
   },
-  "total_usd": "0.316433"
+  "total_usd": "0.485642"
 }
