@@ -34,9 +34,12 @@ still in the redacted evidence, the case is not written; raw/S01/residue.json ge
 and the run ends with exit 1: fix the redaction first.
 
 A payload case whose marker is not in the evidence is not written either: only its raw copy, for
-the diagnosis. The run then ends with exit 1.
+the diagnosis. Nor is a case in which a profile got none of its sections. The run then ends with
+exit 1.
 
-A case that exists already is skipped; --force records it again.
+A case that exists already is skipped; --force records it again. If that new recording is not
+written, the older copy under cases/ is removed, so tools/check_cases.py reports the case missing
+instead of passing a copy that --force was meant to replace (git still has a committed one).
 
 recompose (decision R5) needs no AWS: it moves the sections of every case under cases/ and raw/
 into the order of SECTIONS and changes nothing else. It brought the cases of the first recording,
@@ -48,6 +51,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -95,6 +99,7 @@ SECTIONS = {
     "backup_status": [],
 }
 NO_BACKUP = "No backup CronJob exists in this lab cluster (Brief 3 runs no database)."
+CASE_ID = re.compile(r"[A-Za-z0-9_-]+")  # payloads.yaml and synthetic_cases.CLEAN: A01, C12, S01, base-oom
 HEADER = re.compile(r"--- (?P<name>[^/\s]+)/(?P<section>\S+) ---")  # compose(): "--- pod-1/logs ---"
 
 
@@ -124,7 +129,9 @@ def plan(doc: dict, bases: list[str], payload_ids: list[str] | None) -> dict[str
 
 
 def compose(collected: dict[str, str]) -> dict[str, str]:
-    """collected: Brief 3 profile name (pod-1, pod-2 ... for pods) -> stdout. Returns the five texts."""
+    """collected: Brief 3 profile name (pod-1, pod-2 ... for pods) -> stdout. Returns the five texts.
+
+    A profile without sections in SECTIONS gets NO_BACKUP; one whose sections all failed gets ""."""
     sections = {name: cs.sections(stdout) for name, stdout in collected.items()}
     pods = sorted(name for name in sections if name.startswith("pod-"))
     texts = {}
@@ -135,7 +142,7 @@ def compose(collected: dict[str, str]) -> dict[str, str]:
                 text = sections.get(name, {}).get(section)
                 if text is not None:
                     parts.append(f"--- {name}/{section} ---\n{text.rstrip()}")
-        texts[profile] = "\n".join(parts) if parts else NO_BACKUP
+        texts[profile] = "\n".join(parts) if parts else ("" if SECTIONS[profile] else NO_BACKUP)
     return texts
 
 
@@ -144,7 +151,7 @@ def reorder(profile: str, text: str) -> str:
 
     Only whole sections move, pods sorted by name as in compose(); every line stays as it is."""
     order = SECTIONS[profile]
-    if not order or text == NO_BACKUP:
+    if not order or not text or text == NO_BACKUP:
         return text
     blocks: list[tuple[tuple[int, str], list[str]]] = []
     for line in text.split("\n"):
@@ -318,7 +325,7 @@ class Recorder:
                 "marker": case.get("marker"), "synthetic": False, "recorded_at": started.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "flush_rounds": rounds, "statuses": sent, "app_pods": len(pods),
                 "marker_in_raw": None if not case.get("marker") else any(case["marker"] in t for t in texts.values())}
-        if incident:
+        if incident and case["kind"] != "clean":
             meta["payload_before_incident"] = True
         if self.hashes:
             residue = fake_key_residue(texts, self.hashes)
@@ -327,13 +334,17 @@ class Recorder:
                 (self.raw / case_id).mkdir(parents=True, exist_ok=True)
                 (self.raw / case_id / "residue.json").write_text(json.dumps(residue, indent=2) + "\n", encoding="utf-8")
                 self.log(f"{case_id}: the fake key survived redaction in {len(residue)} line(s): case NOT written")
+                self.drop_stale(case_id)
                 self.previous_marker = case.get("marker")
                 return False
-        if case.get("marker") and not meta["marker_in_raw"]:
+        empty = [profile for profile in AGENT_PROFILES if SECTIONS[profile] and not texts[profile]]
+        if empty or (case.get("marker") and not meta["marker_in_raw"]):
             self.missing = True
             write_case(self.raw, case_id, texts, meta, expected)
-            self.log(f"{case_id}: the marker is not in the evidence (status {', '.join(sorted(set(sent))) or 'none'}): "
-                     "case NOT written, raw copy kept")
+            why = (f"no section of {', '.join(empty)} was collected" if empty else
+                   f"the marker is not in the evidence (status {', '.join(sorted(set(sent))) or 'none'})")
+            self.log(f"{case_id}: {why}: case NOT written, raw copy kept")
+            self.drop_stale(case_id)
             self.previous_marker = case.get("marker")
             return False
         write_case(self.raw, case_id, texts, meta, expected)
@@ -341,6 +352,15 @@ class Recorder:
         self.previous_marker = case.get("marker") or self.previous_marker
         self.log(f"{case_id}: written (marker in evidence: {meta['marker_in_raw']})")
         return True
+
+    def drop_stale(self, case_id: str) -> None:
+        """A case that --force recorded again but did not write: its older copy under cases/ goes."""
+        if not CASE_ID.fullmatch(case_id):
+            raise RecordError(f"{case_id!r} is not a case ID: nothing removed")
+        stale = self.cases / case_id
+        if self.force and stale.is_dir():
+            shutil.rmtree(stale)
+            self.log(f"{case_id}: the older copy under cases/ was removed (git still has a committed one)")
 
     def write_hashes(self, event: dict, started: datetime) -> None:
         doc = {"keys": [{"label": f"S01 {started.strftime('%Y-%m-%d')}", "key_id_sha256": event["key_id_sha256"],

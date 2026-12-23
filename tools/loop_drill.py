@@ -42,7 +42,8 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Callable, Protocol
+from typing import Callable, Iterator, Protocol
+from urllib.parse import unquote
 
 from agent import local, pricing
 from tools import canary_sweep as cs
@@ -57,7 +58,11 @@ DEFAULT_CAP = 400_000
 LIMITS = {"wall_clock_s": 120, "max_turns": local.MAX_CALLS, "loop_detector": "3 identical tool calls",
           "token_budget": local.MAX_TOKENS_PER_RUN}
 FAULT = "get_evidence answers with a retryable error (/rl/drill/tool-fault)"
-LEAK = re.compile(r"(?<![0-9])[0-9]{12}(?![0-9])|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bi-[0-9a-f]{8,17}\b")
+# Account ID, AWS key ID, EC2 instance ID. The key ID is bounded like the last rule of rl_common.redact.
+# leaks() also searches every string of the record by itself (in the JSON text the escape \n hides a
+# word boundary) and the URL-decoded text (after "%20" a word boundary sees nothing: the S01 finding).
+LEAK = re.compile(r"(?<![0-9])[0-9]{12}(?![0-9])|(?<![A-Z0-9])(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}(?![A-Z0-9])"
+                  r"|\bi-[0-9a-f]{8,17}\b")
 STOPPED_BY = {"wall_clock", "turn_limit", "loop_detector", "token_budget", "kill_switch", "harness_timeout", "unknown"}
 
 
@@ -121,6 +126,26 @@ class Parameters:
 
 def iso(t: datetime | None) -> str | None:
     return None if t is None else t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def strings(value) -> Iterator[str]:
+    """Every key, string and number of a record, as text."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield str(key)
+            yield from strings(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from strings(item)
+    elif value is not None:
+        yield str(value)
+
+
+def leaks(record) -> bool:
+    """True if a record still holds an account ID, a key ID or an instance ID: in its JSON text or in
+    one of its strings, as it is or URL-decoded."""
+    texts = [json.dumps(record), *strings(record)]
+    return any(LEAK.search(form) for text in texts for form in (text, unquote(text)))
 
 
 def scrub_strings(value):
@@ -321,7 +346,7 @@ class Drill:
 
     def write(self, record: dict, suffix: str) -> Path:
         record = scrub_strings(record)
-        if LEAK.search(json.dumps(record)):
+        if leaks(record):
             print(json.dumps(record, indent=2, sort_keys=True), file=sys.stderr)
             raise DrillError("the record still holds an ID or key shape after scrubbing: it was NOT written (R1); "
                              "it is above, on your terminal only")

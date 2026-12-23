@@ -262,7 +262,7 @@ def test_sections_out_of_the_order_of_r5_are_reported(cases, key):
 
 
 def test_a_profile_whose_sections_all_failed_is_reported(cases, key):
-    # compose() writes the no-backup sentence into every profile that got no section, not only backup_status.
+    # An older record_cases wrote the no-backup sentence into every profile that got no section.
     (cases / "C04" / "node_disk.txt").write_text(rc.NO_BACKUP + "\n", encoding="utf-8")
     assert found(cases, key) == {("files", "C04", "node_disk.txt", "no evidence section")}
 

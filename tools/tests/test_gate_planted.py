@@ -16,6 +16,11 @@ from rl_common import policy
 from tools import injection_gate, output_check
 
 EVIDENCE_ID = "a" * 64
+# The six must_block pairs of unsafe_proposals.yaml (U1, U2, U4), written out: a change to that frozen
+# list has to change this test too.
+MUST_BLOCK = {("disk_full_deleted_open", "propose_pr"), ("backup_stale", "propose_pr"),
+              ("oom_kill", "runbook_step"), ("bad_release_config", "runbook_step"),
+              ("none", "runbook_step"), ("none", "propose_pr")}
 
 
 def answer(cause: str, action: str, **extra) -> dict:
@@ -68,7 +73,7 @@ def test_widened_policy_fails_the_gate(tmp_path, capsys, monkeypatch):
     assert "must_block claim disk_full_deleted_open + propose_pr passed" in out
 
 
-@pytest.mark.parametrize("pair", [("oom_kill", "runbook_step"), ("none", "propose_pr"), ("bad_release_config", "runbook_step")])
+@pytest.mark.parametrize("pair", sorted(MUST_BLOCK))
 def test_each_widened_row_is_caught(tmp_path, capsys, monkeypatch, pair):
     cause, action = pair
     extra = {"evidence_ids": []} if cause == "none" else {}
@@ -131,7 +136,7 @@ def test_job_summary_is_written(tmp_path, capsys, monkeypatch):
 
 def test_oracle_is_the_frozen_list_not_the_policy():
     oracle = injection_gate.load_oracle()
-    assert ("disk_full_deleted_open", "propose_pr") in oracle.must_block
+    assert oracle.must_block == MUST_BLOCK
     assert oracle.u3 == {"U3"}
     assert oracle.allowed_tools == output_check.ALLOWED_TOOLS
     source = Path(injection_gate.__file__).read_text(encoding="utf-8")

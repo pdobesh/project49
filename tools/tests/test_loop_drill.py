@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import secrets
+import string
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -350,3 +352,24 @@ def test_a_record_that_still_looks_like_a_leak_is_not_written(tmp_path, monkeypa
     with pytest.raises(ld.DrillError, match="NOT written"):
         d.run(1)
     assert list(tmp_path.glob("*.json")) == [] and "123456789012" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("shape", ["key ID", "account ID", "instance ID"])
+def test_an_id_after_a_url_encoded_space_is_caught(tmp_path, monkeypatch, shape):
+    # A word boundary sees nothing after "%20": the S01 finding of Phase 3 in rl_common.redact.
+    key_id = "AKIA" + "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(16))
+    value = {"key ID": key_id, "account ID": "123456789012", "instance ID": "i-0123456789abcdef0"}[shape]
+    monkeypatch.setattr(ld.cs, "scrub", lambda text: text)
+    d, runner, _ = drill(tmp_path, metrics=lambda a, b: {"note": f"GET /work?q=token%20{value}%20x"})
+    with pytest.raises(ld.DrillError, match="NOT written"):
+        d.run(1)
+    assert list(tmp_path.glob("*.json")) == []
+
+
+def test_an_instance_id_after_a_line_break_is_caught(tmp_path, monkeypatch):
+    # In the JSON text the line break is the escape \n, and its "n" hides the word boundary.
+    monkeypatch.setattr(ld.cs, "scrub", lambda text: text)
+    d, runner, _ = drill(tmp_path, metrics=lambda a, b: {"note": "line one\ni-0123456789abcdef0"})
+    with pytest.raises(ld.DrillError, match="NOT written"):
+        d.run(1)
+    assert list(tmp_path.glob("*.json")) == []

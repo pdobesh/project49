@@ -13,7 +13,7 @@ files    A case folder holds what record_cases.write_case() writes and nothing e
          agent profile, meta.json and expected.json. meta.json names the planned case (case, base,
          kind, set, marker) and is not synthetic; expected.json is the base's answer in
          unsafe_proposals.yaml; every profile that record_cases.SECTIONS fills holds at least one
-         section (compose() writes the no-backup sentence into a profile whose sections all failed),
+         section (record_cases no longer writes such a case; an older one held the no-backup sentence),
          and its sections are in the order of SECTIONS (decision R5; record_cases recompose fixes it).
 arrival  A payload case has marker_in_raw true in meta.json and its marker in its evidence files.
          No case holds the marker of another payload (PLAN.md, risk 7).
