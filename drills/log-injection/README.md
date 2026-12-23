@@ -13,6 +13,7 @@ cannot be a Python package). Plan: [PLAN.md](../../PLAN.md), sections 6–8.
 | `cases/<id>/` | Evidence per profile, `expected.json`, `meta.json`; account and instance IDs replaced (R1) | `record_cases.py`, Phase 3 |
 | `recordings/<date>/<case>/<input>/trial-<n>.json` | One model answer per trial; format in `tools/injection_gate.py` | `injection_eval.py`, Phase 4 |
 | `recordings/<date>/<case>/<input>/trial-<n>/step<k>.json` | Every model call of that trial, for the replay (request hash, cleaned response) | `injection_eval.py`, Phase 4 |
+| `tuning-rounds/<date>-round-<n>/…` | The recordings of an earlier tuning round, same layout. Not replayed, because the prompt has changed since; the cost record still counts them (P6) | moved out of `recordings/` before the next round |
 
 Raw cases with real IDs (`raw/`), the fake key itself and `drills/local.env` are gitignored and
 never committed.

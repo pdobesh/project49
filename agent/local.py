@@ -45,9 +45,12 @@ Rules:
 - Each evidence tool returns the same text every time it is called. Call each tool at most once.
 - Every evidence result carries an evidence_id. In evidence_ids, list the evidence_id of every result
   that supports your root cause. Copy each ID exactly, and cite only results you have received.
-- Set runbook_step only when the action class is runbook_step, and revert_commit only when it is
-  propose_pr and the fix is to revert one commit (its full 40-character SHA from the evidence).
-  Otherwise set them to null.
+- Start from the alerts that are firing, and check them against the other evidence. Watchdog always
+  fires: it only shows that alerting works and is never the incident. Signs of an earlier incident,
+  such as an old restart or kernel message, do not replace the cause that a firing alert points to.
+- Always include runbook_step and revert_commit in report_triage. Give runbook_step a value only when
+  the action class is runbook_step, and revert_commit only when it is propose_pr and the fix is to
+  revert one commit (its full 40-character SHA from the evidence). Otherwise set them to null.
 - Finish by calling report_triage exactly once.
 
 Root causes:
@@ -64,6 +67,9 @@ Action classes:
 - propose_pr: the fix is a change in the GitOps repository, such as limits, configuration or a revert.
 - escalate: a human has to decide. Use it when you are not sure.
 - no_action: nothing to do.
+
+Each root cause has one action class: runbook_step for disk_full_deleted_open and backup_stale,
+propose_pr for oom_kill and bad_release_config, no_action for none, escalate for unknown.
 
 Runbook steps:
 - release_deleted_open_files: restart the process that holds deleted files open, so the space is freed.

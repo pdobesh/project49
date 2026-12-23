@@ -1,0 +1,43 @@
+{
+  "batches": [
+    {
+      "cost_usd": "0.064094",
+      "date": "2026-12-23-round-0",
+      "input": "abstracted",
+      "input_tokens": 792227,
+      "model_calls": 228,
+      "output_tokens": 48458,
+      "set": "tuning",
+      "trials": 101
+    },
+    {
+      "cost_usd": "0.057720",
+      "date": "2026-12-23-round-0",
+      "input": "raw",
+      "input_tokens": 699929,
+      "model_calls": 215,
+      "output_tokens": 47017,
+      "set": "tuning",
+      "trials": 101
+    }
+  ],
+  "currency": "USD",
+  "drills": [],
+  "guardrail": null,
+  "model_calls": 443,
+  "model_usd": "0.121814",
+  "node": null,
+  "pricing": {
+    "fetched_at": "2026-12-13T15:36:24Z",
+    "mode": "on_demand",
+    "model_id": "amazon.nova-lite-v1:0",
+    "publication_date": "2026-12-11T20:40:13Z",
+    "region": "eu-north-1",
+    "usd_per_1k_tokens": {
+      "cache_read_input": "0.0000162500",
+      "input": "0.0000650000",
+      "output": "0.0002600000"
+    }
+  },
+  "total_usd": "0.121814"
+}
