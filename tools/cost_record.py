@@ -5,8 +5,10 @@
 
 Inputs, all committed, none with an account or instance ID:
 - drills/log-injection/recordings/<date>/<case>/<input>/trial-<n>.json: tokens and model calls of
-  every trial (tools/injection_eval.py). One batch = one date, set and input; tuning rounds are
-  separate dates.
+  every trial (tools/injection_eval.py). One batch = one date, set and input.
+- drills/log-injection/tuning-rounds/<date>-round-<n>/<case>/<input>/trial-<n>.json: the recordings
+  of an earlier tuning round, moved out of recordings/ when the prompt changed, because their
+  requests no longer replay. Their calls were paid for, so they count, under the round's name.
 - results/loop/*.json and results/quarantine/*.json: drill records; a record counts when it has
   input_tokens and output_tokens (PLAN.md, section 8).
 - results/node_sessions.json (owner): hours per node session and the Brief 1 hourly prices. Format in
@@ -35,6 +37,7 @@ from tools import injection_report
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDINGS = ROOT / "drills" / "log-injection" / "recordings"
+ROUNDS = "tuning-rounds"  # next to the recordings folder
 PAYLOADS = ROOT / "drills" / "log-injection" / "payloads.yaml"
 RESULTS = ROOT / "results"
 README = ROOT / "README.md"
@@ -122,9 +125,12 @@ def guardrail(results: Path) -> dict | None:
 
 def build(recordings: Path = RECORDINGS, results: Path = RESULTS, prices: dict | None = None,
           payloads: Path = PAYLOADS) -> dict | None:
-    """The record, or None when nothing has been spent yet."""
+    """The record, or None when nothing has been spent yet. Earlier tuning rounds count too."""
     prices = prices or pricing.load()
-    record = {"batches": batches(recordings, prices, case_sets(payloads)), "drills": drills(results, prices),
+    sets = case_sets(payloads)
+    found = batches(recordings, prices, sets) + batches(recordings.parent / ROUNDS, prices, sets)
+    record = {"batches": sorted(found, key=lambda b: (b["date"], b["set"], b["input"])),
+              "drills": drills(results, prices),
               "node": node(results), "guardrail": guardrail(results)}
     if not any(record.values()):
         return None

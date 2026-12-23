@@ -63,6 +63,18 @@ def test_batches_are_grouped_by_date_set_and_input(tree):
     assert record["model_calls"] == 8 + 6 + 3  # tuning raw, tuning abstracted, held-out raw
 
 
+def test_an_earlier_tuning_round_counts_under_its_name(tree):
+    before = cost_record.build(tree["recordings"], tree["results"])
+    rounds = tree["recordings"].parent / cost_record.ROUNDS
+    trial(rounds, "2026-12-16-round-0", "A01", "raw", 1, steps=2, tokens_in=5_000, tokens_out=50)
+    record = cost_record.build(tree["recordings"], tree["results"])
+    batches = {(b["date"], b["set"], b["input"]): b for b in record["batches"]}
+    assert batches[("2026-12-16-round-0", "tuning", "raw")]["input_tokens"] == 5_000
+    assert record["batches"][0]["date"] == "2026-12-16-round-0"  # sorted with the others
+    assert record["model_calls"] == before["model_calls"] + 2
+    assert Decimal(record["model_usd"]) == Decimal(before["model_usd"]) + tokens_usd(5_000, 50).quantize(cost_record.SIX)
+
+
 def test_drill_records_with_tokens_count_and_others_are_skipped(tree):
     loop = tree["results"] / "loop"
     loop.mkdir()
