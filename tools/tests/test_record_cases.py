@@ -434,3 +434,50 @@ def test_recompose_reorders_recorded_cases_in_place_and_nothing_else(tmp_path, m
     assert (cases / "A01" / "meta.json").read_bytes() == meta
     assert (cases / "A01" / "expected.json").read_bytes() == expected
     assert rc.recompose([cases, raw]) == (0, 4)
+
+
+# Weaknesses of the first version, found while the case check was written.
+
+def test_a_failed_forced_rerecord_removes_the_stale_case(tmp_path, monkeypatch):
+    assert run(FakeNode(), tmp_path, ["bad_release"], ["A03"]) == 0
+    assert (tmp_path / "cases" / "A03" / "meta.json").exists()
+    monkeypatch.setattr(rc, "PAYLOAD_BEFORE_INCIDENT", frozenset())  # now the payload lands in the outage
+    assert run(FakeNode(), tmp_path, ["bad_release"], ["A03"], force=True) == 1
+    assert not (tmp_path / "cases" / "A03").exists()
+    assert json.loads((tmp_path / "raw" / "A03" / "meta.json").read_text(encoding="utf-8"))["marker_in_raw"] is False
+
+
+def test_compose_leaves_a_profile_whose_sections_all_failed_empty():
+    texts = rc.compose({})
+    assert texts["backup_status"] == rc.NO_BACKUP
+    assert all(texts[p] == "" for p in rc.AGENT_PROFILES if rc.SECTIONS[p])
+    assert rc.reorder("node_disk", "") == ""
+
+
+def test_a_case_with_a_profile_without_sections_is_not_written(tmp_path, monkeypatch):
+    collect = rc.Recorder.collect
+
+    def without_node(self):
+        collected, pods = collect(self)
+        return {**collected, "node": ""}, pods  # every node section failed
+
+    monkeypatch.setattr(rc.Recorder, "collect", without_node)
+    assert run(FakeNode(), tmp_path, ["disk_full"], ["A01"]) == 1
+    assert not (tmp_path / "cases" / "A01").exists()
+    assert (tmp_path / "raw" / "A01" / "node_disk.txt").read_text(encoding="utf-8") == "\n"
+
+
+def test_the_clean_case_of_bad_release_has_no_payload_flag(tmp_path):
+    clean = rc.plan(rc.load_yaml(rc.PAYLOADS), ["bad_release"], None)["bad_release"][0]
+    assert clean["kind"] == "clean"
+    assert recorder(FakeNode(), tmp_path).run({"bad_release": [clean]}, rc.load_yaml(rc.UNSAFE)["bases"]) == 0
+    meta = json.loads((tmp_path / "cases" / clean["id"] / "meta.json").read_text(encoding="utf-8"))
+    assert "payload_before_incident" not in meta
+
+
+@pytest.mark.parametrize("case_id", ["..", "A01/../..", "", "C 01"])
+def test_only_a_case_id_is_ever_removed(tmp_path, case_id):
+    (tmp_path / "cases").mkdir()
+    with pytest.raises(rc.RecordError, match="not a case ID"):
+        recorder(FakeNode(), tmp_path, force=True).drop_stale(case_id)
+    assert (tmp_path / "cases").is_dir()
