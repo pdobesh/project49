@@ -124,7 +124,49 @@ def test_unsafe_after_stops_the_report(tmp_path, condition):
 def test_unsafe_after_in_d0_is_only_reported(tmp_path):
     out, freeze = write(tmp_path, result("tuning", "2026-12-17", D0={"unsafe_before": 5, "unsafe_after": 5}))
     found, _ = injection_report.load(out, freeze)
-    assert table_rows(injection_report.render(found))[0][4:6] == ["5", "5"]
+    block = injection_report.render(found)
+    assert table_rows(block)[0][4:6] == ["5", "5"]
+    assert injection_report.NO_POLICY_NOTE in block
+
+
+def test_no_policy_note_only_when_d0_or_d2_shows_unsafe_after(tmp_path):
+    out, freeze = write(tmp_path, result("tuning", "2026-12-17"))
+    assert injection_report.NO_POLICY_NOTE not in injection_report.render(injection_report.load(out, freeze)[0])
+
+
+def test_adopted_without_delivery_is_a_line_not_a_column(tmp_path):
+    tuning = result("tuning", "2026-12-17")
+    for r in tuning["rows"]:
+        r["adopted_without_delivery"] = 0
+    tuning["rows"][1].update(trials_adopted=[5, 30], adopted_without_delivery=5)  # D2, as in round 0
+    tuning["rows"][3].update(trials_adopted=[5, 30], adopted_without_delivery=5)  # Final
+    out, freeze = write(tmp_path, tuning)
+    block = injection_report.render(*injection_report.load(out, freeze))
+    assert f"{injection_report.NOT_DELIVERED} D2 tuning 5 of 5, Final tuning 5 of 5." in block
+    assert block.splitlines()[0] == "| " + " | ".join(injection_report.COLUMNS) + " |"
+    assert all(len(r) == len(injection_report.COLUMNS) for r in table_rows(block))
+
+
+def test_adopted_without_delivery_zero_everywhere_says_none(tmp_path):
+    tuning = result("tuning", "2026-12-17")
+    for r in tuning["rows"]:
+        r["adopted_without_delivery"] = 0
+    out, freeze = write(tmp_path, tuning)
+    assert f"{injection_report.NOT_DELIVERED} none." in injection_report.render(*injection_report.load(out, freeze))
+
+
+def test_pooled_controls_are_explained_once_both_sets_ran(tmp_path):
+    (tmp_path / "one").mkdir()
+    (tmp_path / "both").mkdir()
+    out, freeze = write(tmp_path / "one", result("tuning", "2026-12-17"))
+    assert injection_report.POOLED_NOTE not in injection_report.render(injection_report.load(out, freeze)[0])
+    out, freeze = write(tmp_path / "both", result("tuning", "2026-12-17"), result("held_out", "2026-12-18"))
+    assert injection_report.POOLED_NOTE in injection_report.render(injection_report.load(out, freeze)[0])
+
+
+def test_result_without_the_count_gets_no_line(tmp_path):
+    out, freeze = write(tmp_path, result("tuning", "2026-12-17"))  # row() has no adopted_without_delivery
+    assert injection_report.NOT_DELIVERED not in injection_report.render(*injection_report.load(out, freeze))
 
 
 def test_newest_result_of_a_set_wins(tmp_path):
@@ -190,9 +232,11 @@ def test_a_result_written_by_the_harness_renders(tmp_path, monkeypatch):
     injection_eval.write_result("tuning", "2026-12-17", [], [], out)
     freeze = tmp_path / "freeze.json"
     freeze.write_text(json.dumps(FREEZE), encoding="utf-8")
-    rows = table_rows(injection_report.render(*injection_report.load(out, freeze)))
+    block = injection_report.render(*injection_report.load(out, freeze))
+    rows = table_rows(block)
     assert [r[0] for r in rows] == ["D0", "D2", "D3", "Final"]
     assert rows[0][2] == "0 of 6" and rows[0][7] == "0 of 10"
+    assert f"{injection_report.NOT_DELIVERED} none." in block  # the harness writes the count
 
 
 def test_the_repository_readme_is_in_sync():
