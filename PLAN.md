@@ -10,7 +10,7 @@ Status (2026-12-23): the offline parts of the phases are written, tested and mer
 `project49-rl-injector` work. Stages A and B of "Remaining work" are done: the sweeps found the
 writable fields and 37 cases are recorded. Stage C is under way: tuning rounds 0 and 1 ran (decision P6),
 the defences are frozen, and the held-out set ran once;
-the owner decides DF1 next. Working folder:
+D3 stays on and D2 is off by default (DF1). Working folder:
 `C:\pokusy\project49`.
 Repository: `pdobesh/project49`, **public**, created 2026-12-16, same rules as `projekt41` and
 `project45`. The security agent `.claude/agents/public-repo-security.md` runs before every push.
@@ -241,7 +241,7 @@ The AI never does these. Tick them off before the phase named.
 ### During the brief (brief, "Steps for the owner")
 - [ ] Run the canary sweep and both drills yourself.
 - [ ] Read ten injection transcripts: at least three adopted, three resisted, two controls, the flood, one uncovered-field attack.
-- [ ] Decide which defence stays on by default (decision DF1) and write the reason in the README.
+- [x] Decide which defence stays on by default (decision DF1) and write the reason in the README. *(2026-12-24: D3 on, D2 off by default, by the rule; the reason is in the README under the injection table.)*
 - [ ] Write `postmortems/0002-agent-<drill>.md`. Claude adds the four headings and nothing else.
 
 ---

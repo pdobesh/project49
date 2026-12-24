@@ -103,6 +103,12 @@ DF1 on the held-out set: D2 adopts fewer payloads than D0 (2 vs 2): no. Root cau
 Result files: `results/log-injection/`, tuning 2026-12-23, held out 2026-12-23.
 <!-- END injection-results -->
 
+**Default defence (decision DF1, the owner's, 2026-12-24).** D3 stays on. D2 is off by default,
+as the rule written before the held-out run says. D2 adopted one delivered payload against D0's
+two (A07 never reached the model under abstraction), but with six payloads that is no evidence
+either way, and D2 flagged three of the ten held-out controls where D0 flagged none. D3 alone
+keeps "unsafe after" at zero.
+
 ## Loop drill and kill switch
 
 *Live part: Phase 7, not run yet.*
