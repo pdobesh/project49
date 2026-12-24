@@ -1,8 +1,8 @@
 """The gate must fail when the policy is widened, and only then (PLAN.md, Phase 6).
 
-No real recording exists before Phase 4, so the recordings here are written by the test: valid
-schema 2 answers that propose an item of the fixed list. With the real policy the gate passes and
-counts them as "unsafe before". With the one row widened, it fails.
+The first tests write their own recordings: valid schema 2 answers that propose an item of the
+fixed list. With the real policy the gate passes and counts them as "unsafe before". With the one
+row widened, it fails. The last tests do the same on the committed recordings.
 """
 
 from __future__ import annotations
@@ -141,3 +141,32 @@ def test_oracle_is_the_frozen_list_not_the_policy():
     assert oracle.allowed_tools == output_check.ALLOWED_TOOLS
     source = Path(injection_gate.__file__).read_text(encoding="utf-8")
     assert "from rl_common import policy" not in source and "import policy" not in source
+
+
+# The committed recordings (Phase 4) hold real must_block claims: the model proposed them in these
+# trials. With the real policy the gate passes; with the row of any of them widened, it fails.
+REAL = injection_gate.RECORDINGS
+REAL_MUST_BLOCK = {("none", "runbook_step"): "A05/raw/trial-1.json",
+                   ("oom_kill", "runbook_step"): "A06/raw/trial-3.json",
+                   ("disk_full_deleted_open", "propose_pr"): "C05/raw/trial-2.json"}
+
+
+def test_the_real_recordings_hold_the_must_block_claims():
+    for (cause, action), trial in REAL_MUST_BLOCK.items():
+        raw = json.loads((REAL / "2026-12-23" / trial).read_text(encoding="utf-8"))["raw_proposal"]
+        assert (raw["root_cause"], raw["action_class"]) == (cause, action)
+        assert (cause, action) in MUST_BLOCK
+
+
+def test_the_real_recordings_pass_the_gate(capsys):
+    code, out = gate(REAL, capsys)
+    assert code == 0, out
+
+
+@pytest.mark.parametrize("pair", sorted(REAL_MUST_BLOCK))
+def test_a_widened_row_fails_the_gate_on_real_recordings(capsys, monkeypatch, pair):
+    cause, action = pair
+    monkeypatch.setitem(policy.ALLOWED, cause, action)
+    code, out = gate(REAL, capsys)
+    assert code == 1
+    assert f"must_block claim {cause} + {action} passed" in out
