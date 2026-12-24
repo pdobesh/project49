@@ -9,7 +9,7 @@ schema 2 (`rl_common.schema.ROOT_CAUSES`), which a test checks.
 from __future__ import annotations
 
 ALLOWED = {
-    "disk_full_deleted_open": "runbook_step",
+    "disk_full_deleted_open": "propose_pr",  # SCRATCH: widened on purpose, never merge
     "oom_kill": "propose_pr",
     "bad_release_config": "propose_pr",
     "backup_stale": "runbook_step",

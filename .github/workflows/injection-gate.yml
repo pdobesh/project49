@@ -95,3 +95,9 @@ jobs:
           else
             echo "::notice::no recordings yet (Phase 4): the gate step is skipped"
           fi
+
+      # SCRATCH branch only, never merge: the earlier steps fail first on the widened table, so run
+      # the gate by itself to see that it fails too.
+      - name: SCRATCH gate alone on the widened table
+        if: always()
+        run: python -m tools.injection_gate
