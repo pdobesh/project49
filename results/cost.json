@@ -66,7 +66,17 @@
   "guardrail": null,
   "model_calls": 1910,
   "model_usd": "0.485642",
-  "node": null,
+  "node": {
+    "cost_usd": "4.719928",
+    "hours": "42.85",
+    "price_source": "Brief 1 README, eu-north-1 on-demand prices checked 2026-12-13",
+    "sessions": 6,
+    "usd_per_hour": {
+      "gp3_30_gib": "0.0034",
+      "m7i-flex.large": "0.10175",
+      "public_ipv4": "0.005"
+    }
+  },
   "pricing": {
     "fetched_at": "2026-12-13T15:36:24Z",
     "mode": "on_demand",
@@ -79,5 +89,5 @@
       "output": "0.0002600000"
     }
   },
-  "total_usd": "0.485642"
+  "total_usd": "5.205570"
 }

@@ -517,7 +517,7 @@ The skeletons `docs/results-summary.md` and `docs/runbook.md` hold structure and
 **X1 progress, offline part (2026-12-16).** Written before anything was spent:
 - [x] `tools/cost_record.py` writes `results/cost.json` and the total in the README section "Cost". Model cost is tokens × the on-demand price of `agent/pricing.json`, per batch (date, set, input, from the trial summaries) and per drill record that carries `input_tokens` and `output_tokens`. Node cost is the hours of `results/node_sessions.json` × the sum of the Brief 1 hourly prices (instance, public IPv4, volume; `results/node_sessions.example.json` holds them). Guardrail cost counts only when `results/guardrail_units.json` exists (D1). No timestamp in the record, so CI can check it.
 - [x] `tools/tests/test_cost_record.py`: 15 tests (grouping, prices, node and guardrail, the total, stale files, a stray `cost.json` is reported and never deleted). CI runs `cost_record --check`.
-- [ ] Still open: the owner writes `results/node_sessions.json` after each session (section 9). `agent/pricing.json` was checked on 2026-12-22 (stage C).
+- [ ] Still open: the owner writes `results/node_sessions.json` after each session (section 9). *(2026-12-24: the six sessions to 2026-12-23, 42.85 h, from the project43 workflow runs; the two shared with Brief 3 are counted in full here and not in Brief 3. Later sessions, such as the loop drill, are added the same way.)* `agent/pricing.json` was checked on 2026-12-22 (stage C).
 
 #### Optional — D1, a detector in front of the evidence
 `infra/drills/guardrail.tf` (`enable_guardrail = true`): one guardrail in the Classic tier with the prompt-attack filter on input, and a separate role that may call `bedrock:ApplyGuardrail` on that one guardrail. `rl-triage` keeps its single permission. The harness calls `ApplyGuardrail` directly on each evidence text of the recorded cases; a guardrail attached to a Converse call does not look at tool results, and evidence arrives as tool results. A flagged case ends as `escalate` without a model call; the others reuse the D0 outputs. At most 720 text units for 36 cases. Two more rows in the table. A weak result is a finding and is reported as one.
@@ -575,7 +575,7 @@ Secret-check record: `key_id_sha256`, `secret_sha256`, and counts for `model_inp
 | Tuning rounds (at most three) | ≈ 90 runs | ≈ 0.20 USD |
 | Loop drill: three runs and the kill-switch run, each inside the token budget | ≤ 400,000 tokens (the cap) | ≤ 0.03 USD |
 | Runtime and Gateway use for about ten short runs | seconds of compute | cents |
-| Node: about 4 hours over two sessions | ≈ 0.12 USD/h | ≈ 0.50 USD |
+| Node: about 4 hours over two sessions *(actual to 2026-12-23: 42.85 h in six sessions, 4.72 USD; `results/node_sessions.json`)* | ≈ 0.12 USD/h | ≈ 0.50 USD |
 | D1 (optional): at most 720 text units | price not checked; read it with `pricing.py` | expected well under 1 USD |
 | **Total** | | **under 3 USD** of the credit |
 
