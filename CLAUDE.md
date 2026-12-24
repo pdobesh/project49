@@ -9,7 +9,7 @@ This repository is **public**. Every commit on every branch is published and sta
 - Run the `public-repo-security` subagent (`.claude/agents/public-repo-security.md`):
   - before the GitHub repository is created, on the working tree;
   - before every `git push`, on the commits being pushed and the working tree;
-  - before a commit that touches `.github/workflows/`, `infra/`, `bootstrap/`, `drills/`, `rl_common/`, `tools/`, `results/`, `.gitignore` or this file;
+  - before a commit that touches `.github/workflows/`, `infra/`, `bootstrap/`, `drills/`, `rl_common/`, `tools/`, `results/`, `.gitignore`, `.gitleaks.toml` or this file;
   - after a change to the GitHub repository settings (ruleset, Actions permissions).
 - Verdict BLOCK: do not commit or push. Tell the owner every BLOCK finding and propose the fix.
 - Verdict WARN: tell the owner the findings and push only after the owner agrees.

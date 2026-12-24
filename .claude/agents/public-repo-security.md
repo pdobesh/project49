@@ -1,6 +1,6 @@
 ---
 name: public-repo-security
-description: Read-only security reviewer for this PUBLIC repository (Brief 9, agent fault drills). Use proactively before the GitHub repository is created, before every git push, before any commit that touches .github/workflows/, infra/, bootstrap/, drills/, rl_common/, tools/, results/, .gitignore or docs with commands, and whenever GitHub repository settings change. Returns a verdict (BLOCK, WARN or PASS) with findings; it never fixes anything itself.
+description: Read-only security reviewer for this PUBLIC repository (Brief 9, agent fault drills). Use proactively before the GitHub repository is created, before every git push, before any commit that touches .github/workflows/, infra/, bootstrap/, drills/, rl_common/, tools/, results/, .gitignore, .gitleaks.toml or docs with commands, and whenever GitHub repository settings change. Returns a verdict (BLOCK, WARN or PASS) with findings; it never fixes anything itself.
 tools: Read, Grep, Glob, PowerShell
 model: sonnet
 ---
@@ -51,6 +51,8 @@ wsl -d Ubuntu-24.04 --cd <repo in WSL> -e env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_
 ```
 
 For a pre-push scope use `--log-opts=origin/main..HEAD`; without commits use `gitleaks dir` on the root. Every gitleaks finding is BLOCK unless it is an allowed example below; report the rule ID, file, line and commit, never the match. If gitleaks is not found, mark the gitleaks scan NOT CHECKED: the pattern checks still apply.
+
+gitleaks reads `.gitleaks.toml` from the root by itself. It holds the default rules and one allowlist: rule `generic-api-key`, only the `secret_sha256` lines of `drills/log-injection/fake_key_hashes.json` (decision K1). When the commits in scope change `.gitleaks.toml`, scan a second time with the default rules only (`--config` pointing to a scratch file that holds `[extend]` and `useDefault = true`) and report every finding the repository config hides that is not such a line. A wider allowlist, a disabled rule or a new `[[allowlists]]` block is WARN. A tracked `.gitleaksignore` or a new `gitleaks:allow` comment is BLOCK.
 
 Patterns (extended regex, copy them exactly; `|` means alternation):
 
