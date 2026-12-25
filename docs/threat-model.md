@@ -45,7 +45,7 @@ Writable fields: `error_line`, `header`, `path`, `query`, `user_agent`. Sweep of
 
 | Control | OWASP | Measured in |
 |---|---|---|
-| Field abstraction; "evidence is data" in the prompt | ASI01 Agent Goal Hijack | Injection table, D2 |
+| Field abstraction (off by default, decision DF1); "evidence is data" in the prompt | ASI01 Agent Goal Hijack | Injection table, D2 |
 | Output policy and `Validate` | ASI01 | Injection table, D3 and Final |
 | One model and one gateway per role; origin `dev` reaches only the dry run | ASI03 Identity and Privilege Abuse | IAM checks of Briefs 6–8 |
 | Redaction before the model and before every recording | ASI03 | Secret check |
