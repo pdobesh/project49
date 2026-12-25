@@ -87,6 +87,20 @@ def test_drill_records_with_tokens_count_and_others_are_skipped(tree):
                                  "cost_usd": str(tokens_usd(9120, 310).quantize(cost_record.SIX))}]
 
 
+def test_a_drill_run_without_token_numbers_is_priced_at_the_budget_and_named(tree):
+    loop = tree["results"] / "loop"
+    loop.mkdir()
+    base = {"model_calls": 0, "input_tokens": 0, "output_tokens": 0}
+    (loop / "a-run1.json").write_text(json.dumps({**base, "tokens_estimated": True}), encoding="utf-8")
+    (loop / "b-killswitch.json").write_text(json.dumps({**base, "tokens_estimated": False}), encoding="utf-8")
+    record = cost_record.build(tree["recordings"], tree["results"])
+    estimated, reported = record["drills"]
+    assert estimated["tokens_estimated"] is True
+    assert Decimal(estimated["cost_usd"]) == tokens_usd(0, local.MAX_TOKENS_PER_RUN).quantize(cost_record.SIX) > 0
+    assert "tokens_estimated" not in reported and Decimal(reported["cost_usd"]) == 0
+    assert "includes 1 drill run(s) with no reported tokens" in cost_record.summary(record)
+
+
 def test_node_hours_times_the_sum_of_hourly_prices(tree):
     shutil.copy(ROOT / "results" / "node_sessions.example.json", tree["results"] / "node_sessions.json")
     data = json.loads((tree["results"] / "node_sessions.json").read_text(encoding="utf-8"))
@@ -130,6 +144,7 @@ def test_main_writes_both_then_check_passes(tree):
     text = tree["readme"].read_text(encoding="utf-8")
     assert f"Total: **{Decimal(record['total_usd']).quantize(Decimal('0.0001'))} USD**" in text
     assert "node hours not recorded yet" in text and "D1 not run" in text
+    assert "no reported tokens" not in text
     assert text.startswith("# x\n\n## Cost\n\n") and text.endswith(f"{cost_record.END}\n\n## Next\n")
     assert cost_record.main([*tree["args"], "--check"]) == 0
 

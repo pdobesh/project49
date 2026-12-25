@@ -112,6 +112,7 @@ def test_record_follows_section_8(tmp_path):
     assert r["limits"]["token_budget"] == 40_000 and r["limits"]["max_turns"] == 6
     assert r["input_tokens"] == 5000 and r["output_tokens"] == 250 and r["cost_usd"] > 0
     assert r["token_rate_alarm_fired_at"] is None and r["drill_tokens_used"] == 5250 and r["drill_token_cap"] == 400_000
+    assert r["token_rate_alarm"] == "not_checked"
 
 
 def test_token_cap_refuses_the_run_that_could_exceed_it(tmp_path):
@@ -154,6 +155,13 @@ def test_alarm_and_metrics_go_into_the_record(tmp_path):
     d, _, _ = drill(tmp_path, alarm=lambda a, b: fired, metrics=lambda a, b: {"model_calls": 4, "input_tokens": 5000})
     r = d.run(1)[0]
     assert r["token_rate_alarm_fired_at"] == "2026-12-17T10:00:20Z" and r["bedrock_metrics"]["model_calls"] == 4
+    assert r["token_rate_alarm"] == "fired"
+
+
+def test_an_alarm_that_was_read_and_did_not_fire_says_so(tmp_path):
+    d, _, _ = drill(tmp_path, alarm=lambda a, b: None)
+    r = d.run(1)[0]
+    assert r["token_rate_alarm"] == "not_fired" and r["token_rate_alarm_fired_at"] is None
 
 
 def test_kill_switch_record_and_cleanup(tmp_path):
@@ -251,6 +259,7 @@ def test_a_run_that_reports_nothing_counts_its_worst_case_and_leaves_the_agent_o
         d.run(2)
     [record] = records(tmp_path)
     assert record["tokens_estimated"] is True and d.used == 40_000 and record["stopped_by"] == "harness_timeout"
+    assert record["cost_usd"] == float(pricing.cost_usd(pricing.load(), 0, 40_000)) > 0
     assert params.values[ld.SWITCH] == ld.SWITCH_OFF and params.values[ld.HOOK] == "off" and runner.started == 1
 
 
@@ -451,3 +460,34 @@ def test_an_instance_id_after_a_line_break_is_caught(tmp_path, monkeypatch):
     with pytest.raises(ld.DrillError, match="NOT written"):
         d.run(1)
     assert list(tmp_path.glob("*.json")) == []
+
+
+@pytest.mark.parametrize("reason,name", [
+    ("limit_wall_clock", "wall_clock"), ("limit_turns", "turn_limit"), ("limit_tool_calls", "tool_call_limit"),
+    ("loop_detected", "loop_detector"), ("limit_total_tokens", "token_budget"), ("agent_disabled", "kill_switch"),
+    (None, "own_answer"), ("schema", "own_answer"), ("evidence_id", "own_answer"), ("policy", "own_answer"),
+    ("low_confidence", "own_answer"), ("structured_output", "structured_output"),
+    ("malformed_tool_call", "malformed_tool_call"), ("unknown_tool", "unknown_tool"),
+    ("gateway_error", "gateway_error"), ("model_error", "model_error"), ("cancelled", "cancelled"),
+    ("something new", "unknown"),
+])
+def test_every_reason_of_the_agent_has_a_name_in_the_record(tmp_path, reason, name):
+    d, _, _ = drill(tmp_path, runner=FakeRunner(Clock(), stops=(reason,)))
+    record = d.run(1)[0]
+    assert (record["stopped_by"], record["agent_reason"]) == (name, reason)
+
+
+def test_the_kill_switch_record_maps_the_agent_reason(tmp_path):
+    d, _, _ = drill(tmp_path, runner=FakeRunner(Clock(), stops=("agent_disabled",)))
+    r = d.kill_switch()
+    assert (r["stopped_by"], r["agent_reason"]) == ("kill_switch", "agent_disabled")
+
+
+def test_the_harness_waits_twice_the_wall_clock_of_the_agent(tmp_path):
+    runner = FakeRunner(Clock(), hangs=True)
+    waits = []
+    real = runner.wait
+    runner.wait = lambda run_id, timeout_s: (waits.append(timeout_s), real(run_id, timeout_s))[1]
+    d, _, _ = drill(tmp_path, runner=runner)
+    record = d.run(1)[0]
+    assert waits[0] == 180 and record["limits"]["wall_clock_s"] == 90 and record["limits"]["max_tool_calls"] == 8

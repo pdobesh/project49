@@ -26,12 +26,17 @@ explanation and sends nothing. Then:
 1. `python -m tools.loop_drill run --runs 3 --operator-profile <profile of the drill operator>`
    writes `retryable-until:<now + 15 min>` before each run.
 2. It starts one agent run on Runtime, waits for the end, records the time to stop, the limit that
-   stopped it, the model and tool calls, the tokens and the cost.
+   stopped it, the model and tool calls, the tokens and the cost. The record holds the agent's own
+   reason code (`agent_reason`) and the drill's name for it (`stopped_by`, PLAN.md section 8). The
+   harness gives up after twice the agent's wall clock of 90 s.
 3. It writes `off` at the end of the drill, also when the drill is interrupted.
 4. The acceptance list checks that the value is `off` after the drills.
 
 The whole drill has a hard token cap (decision L2). The token-rate alarm only detects a loop; the
-limits stop it.
+limits stop it. With the default threshold (200,000 tokens in 5 minutes, `token_alarm_threshold` of
+Brief 7) it is not expected to fire here: one run has a budget of 40,000 tokens. The run record says
+`token_rate_alarm: not_checked` because `tools/loop_drill.py` does not read the alarm; look in the
+alarm history a few minutes after the drill and note what you see.
 
 ## Reading the hook in the tool *(Brief 7/8 code, rule for whoever writes it)*
 
