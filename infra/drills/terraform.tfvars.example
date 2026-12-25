@@ -14,5 +14,5 @@ aws_config_injector_source_profile = "<your user profile>"
 # Defaults, change only with a reason (they must match Brief 7):
 # region                    = "eu-north-1"
 # agent_role_name           = "rl-agent"
-# agent_role_path           = "/"
+# agent_role_path           = "/rl/"
 # aws_config_source_profile = "<your admin profile>"

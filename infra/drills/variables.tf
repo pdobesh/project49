@@ -29,7 +29,7 @@ variable "agent_role_name" {
 variable "agent_role_path" {
   description = "IAM path of the agent role, as Brief 7 creates it."
   type        = string
-  default     = "/"
+  default     = "/rl/"
 
   validation {
     condition     = can(regex("^/([A-Za-z0-9+=,.@_-]+/)*$", var.agent_role_path))

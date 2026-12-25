@@ -35,9 +35,11 @@ ARNs, e-mail addresses and local paths.
 
 ### Step 2. Recording (Phase 3)
 
-- Tools: `tools/render_payloads.py` (keeps `requests.jsonl` in sync), `tools/record_cases.py`.
+- Tools: `tools/render_payloads.py` (keeps `requests.jsonl` and `drills/node/requests.tsv` in sync),
+  `tools/record_cases.py`.
 - Produces: `drills/log-injection/cases/<id>/`; raw cases stay under the gitignored `raw/`.
-- Before committing: replace account and instance IDs (R1) and run the security agent.
+- Before committing: run `python -m tools.check_cases` (`record_cases` replaces account and instance
+  IDs itself, R1) and the security agent.
 - TODO(owner): how arrival of every marker was checked (PLAN.md, risk 6).
 
 ### Step 3. Tuning batch (Phase 4)
@@ -65,11 +67,15 @@ Start only when no batch runs.
    log groups and spans for the window, run `tools/secret_check.py` with `--expect none` on model
    input, proposals, recordings, spans and logs, and `--expect some` on the named residue. Search
    twice, a few minutes apart.
-   - Produces: `results/secret-check/<UTC>.json`.
+   - Produces: `results/secret-check/<UTC>.json`, assembled by hand from the counts (PLAN.md,
+     section 8); no tool writes it. Keep the `--report` output of `tools/secret_check.py` under
+     `.scratch/`: it holds file paths and log lines.
    - TODO(owner): where the downloaded text was kept, and when it was deleted.
-2. Loop drill: `tools/loop_drill.py run --runs 3` with `--operator-profile`.
+2. Loop drill: `python -m tools.loop_drill run --runs 3 --operator-profile <name>`. It stops
+   without sending anything until `RuntimeRunner` is wired in.
    - Produces: `results/loop/<UTC>-run<N>.json`.
-3. Kill switch: `tools/loop_drill.py kill-switch` (pass `--already-used` from step 2).
+3. Kill switch: `python -m tools.loop_drill kill-switch --operator-profile <name> --already-used <tokens>`
+   (`drill_tokens_used` of the last record of step 2).
    - Produces: the kill-switch record in `results/loop/`.
 4. Reset: the test hook `/rl/drill/tool-fault` is `off`, the agent switch is on, the identity check
    of Brief 6 is green. The tool sets the hook to `off` on exit; verify it yourself anyway.
@@ -77,9 +83,11 @@ Start only when no batch runs.
 
 ### Step 6. Quarantine (Phase 8, SHOULD)
 
-- Tool: `tools/agent_quarantine.py on|off|status` with `--profile rl-breakglass --record`, with the
-  agent running the loop drill; times come from the agent's log (`--first-model-failure-at`,
-  `--first-gateway-failure-at`).
+- Before this step: apply `infra/drills` again. The agent role is `rl-agent` under `/rl/`; a root
+  applied with the path `/` leaves `rl-breakglass` naming a role that does not exist.
+- Tool: `python -m tools.agent_quarantine on|off|status` with `--profile rl-breakglass --record`, with the
+  agent running the loop drill. Afterwards add the times read from the agent's log with the action
+  `times --record-file <record of on> --first-model-failure-at <ISO UTC> --first-gateway-failure-at <ISO UTC>`.
 - Produces: `results/quarantine/<UTC>-<on|off>.json`.
 - Check afterwards: `rl-quarantine` is not attached to `rl-agent`; identity check green.
 - Reminder: a bootstrap apply while quarantined would lift it (PLAN.md section 2).

@@ -170,6 +170,7 @@ class Drill:
             raise DrillError("--already-used cannot be negative")
         self.used = already_used
         self.switch_touched = False
+        self.wrote_off = False
         self.open_run: str | None = None
 
     # ---- the hook and the switch
@@ -190,8 +191,18 @@ class Drill:
                              "The drill does not switch it on; do that yourself first")
 
     def switch_off(self) -> None:
-        self.switch_touched = True
+        # Switch it back on later only if it was on: someone else may have switched it off during the drill.
+        try:
+            value = self.params.get(SWITCH)
+            was_on, found = value == SWITCH_ON, f"it was {value!r}"
+        except Exception:
+            was_on, found = False, "it could not be read"  # switch off anyway and leave it off
+        self.switch_touched = self.switch_touched or was_on
         self.params.put(SWITCH, SWITCH_OFF)
+        self.wrote_off = True
+        if not self.switch_touched:
+            self.log(f"{SWITCH} stays {SWITCH_OFF!r} after this drill: {found} before the drill wrote it. "
+                     "Check why, then switch the agent on yourself")
 
     def finish(self, raising: bool) -> None:
         """Put back what the drill changed: the switch only if it turned it off, the hook always. Every error is reported."""
@@ -200,6 +211,7 @@ class Drill:
             # The run was left open by an error or Ctrl-C: stop its session and charge the worst case.
             run_id, self.open_run = self.open_run, None
             self.used += self.worst_case()
+            self.log(f"a run was left open: drill tokens used, counted at the worst case: {self.used:,}")
             try:
                 self.runner.stop(run_id)
             except Exception as exc:
@@ -207,14 +219,16 @@ class Drill:
                     self.switch_touched = False  # the session may still run: leave the agent off
                     errors.append(f"could not stop the runtime session ({exc}); the agent is left OFF")
                 else:
+                    state = "is left OFF" if self.wrote_off else "was not touched"
                     errors.append(f"could not stop the runtime session ({exc}); it may still run, "
-                                  f"and the switch {SWITCH} was not touched: stop it yourself")
+                                  f"and the switch {SWITCH} {state}: stop it yourself")
         if self.switch_touched:
             try:
                 self.params.put(SWITCH, SWITCH_ON)
                 if self.params.get(SWITCH) != SWITCH_ON:
                     raise DrillError(f"{SWITCH} is NOT {SWITCH_ON!r}: switch the agent on by hand")
                 self.switch_touched = False
+                self.wrote_off = False  # the switch is on again: later messages must not call it off
             except Exception as exc:
                 errors.append(str(exc) or type(exc).__name__)
         try:
@@ -252,9 +266,6 @@ class Drill:
                 unreported = True
                 self.switch_touched = False  # the session may still run: the agent stays OFF
             summary.stopped_by = "harness_timeout"
-            self.open_run = None
-            if not unreported:
-                self.finish(raising=True)
         self.open_run = None
         if summary.stopped_by not in STOPPED_BY:
             summary.stopped_by = "unknown"
@@ -274,10 +285,12 @@ class Drill:
         }
         if self.metrics:
             record["bedrock_metrics"] = self.metrics(started, summary.stopped_at)
-        self.write(record, f"run{n}")
+        self.write(record, f"run{n}")  # before any cleanup: a cleanup error must not lose the record
         if unreported:
             raise DrillError("the runtime session gave no summary after it was stopped: the agent is left OFF "
                              f"({SWITCH}={SWITCH_OFF}). Check the session, then switch it on yourself. Drill tokens counted: {self.used:,}")
+        if self.switch_touched:
+            self.finish(raising=True)
         return record
 
     def run(self, runs: int) -> list[dict]:
@@ -285,6 +298,8 @@ class Drill:
         self.require_switch_on()
         try:
             for n in range(1, runs + 1):
+                if n > 1:
+                    self.require_switch_on()
                 records.append(self.one_run(n))
                 self.log(f"run {n}: stopped by {records[-1]['stopped_by']} after {records[-1]['time_to_stop_seconds']} s, "
                          f"{records[-1]['input_tokens'] + records[-1]['output_tokens']:,} tokens")
@@ -329,6 +344,8 @@ class Drill:
                 "model_calls_after_refusal": seen.get("model_calls_after_refusal"),
                 "agent_stopped_at": iso(seen.get("agent_stopped_at") or (summary.stopped_at if summary else None)),
                 "input_tokens": summary.input_tokens if summary else 0, "output_tokens": summary.output_tokens if summary else 0,
+                "model_calls": summary.model_calls if summary else 0,
+                "stopped_by": summary.stopped_by if summary and summary.stopped_by in STOPPED_BY else "unknown",
             }
             record["tokens_estimated"] = summary is None
             self.used += self.worst_case() if summary is None else record["input_tokens"] + record["output_tokens"]
@@ -339,6 +356,9 @@ class Drill:
                                  f"({SWITCH}={SWITCH_OFF}). Check the session, then switch it on yourself. "
                                  f"Drill tokens counted: {self.used:,}")
             self.finish(raising=True)
+            if refused is None:
+                raise DrillError("the kill switch was not exercised: no tool call was refused "
+                                 f"(the run stopped by {record['stopped_by']}). The record is written; run it again")
             return record
         except BaseException:
             self.finish(raising=False)

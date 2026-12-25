@@ -65,7 +65,7 @@ run "breakglass_toggles_only_quarantine_on_agent" {
   command = plan
 
   assert {
-    condition     = alltrue([for s in jsondecode(aws_iam_role_policy.breakglass.policy).Statement : s.Effect == "Allow" && s.Resource == "arn:aws:iam::111122223333:role/rl-agent"])
+    condition     = alltrue([for s in jsondecode(aws_iam_role_policy.breakglass.policy).Statement : s.Effect == "Allow" && s.Resource == "arn:aws:iam::111122223333:role/rl/rl-agent"])
     error_message = "Every statement of rl-breakglass is an Allow on the agent role and nothing else."
   }
   assert {
@@ -125,11 +125,11 @@ run "breakglass_trust_and_exclusive_policies" {
 run "agent_role_path_is_respected" {
   command = plan
   variables {
-    agent_role_path = "/rl/"
+    agent_role_path = "/"
   }
 
   assert {
-    condition     = alltrue([for s in jsondecode(aws_iam_role_policy.breakglass.policy).Statement : s.Resource == "arn:aws:iam::111122223333:role/rl/rl-agent"])
+    condition     = alltrue([for s in jsondecode(aws_iam_role_policy.breakglass.policy).Statement : s.Resource == "arn:aws:iam::111122223333:role/rl-agent"])
     error_message = "The agent role ARN carries the role's path."
   }
 }
