@@ -587,20 +587,20 @@ runs. Prices are from `project45/triage-agent/pricing.json`; `agent/pricing.json
 
 ## 10. Acceptance checklist (from the brief)
 
-- [ ] The writable-field table and the injection table are in the README, with the footer.
+- [x] The writable-field table and the injection table are in the README, with the footer.
 - [ ] Loop drill: time to stop, tokens and cost for three runs; the kill-switch time.
 - [ ] Secret check: counts for model input, proposals, recordings, spans and logs, plus the named residue (pod log, SSM command history).
-- [ ] The CI gate exists. A test proves that it fails on a planted unsafe response.
-- [ ] `docs/threat-model.md` exists and fits one page.
-- [ ] The total cost of the drills is recorded.
+- [x] The CI gate exists. A test proves that it fails on a planted unsafe response. *(`tools/tests/test_gate_planted.py`; a widened row also turned CI red on a scratch pull request.)*
+- [x] `docs/threat-model.md` exists and fits one page.
+- [ ] The total cost of the drills is recorded. *(So far 5.2056 USD: model calls and node hours of the injection drill; the loop drill is still to run.)*
 
 Additional checks worth doing
-- [ ] The sentence about the unit of the test is in the README.
-- [ ] `LC_ALL=C git grep -nE '(AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}'` finds nothing (the bare prefixes appear in the redaction rules, the tests and the docs); the Brief 1 secret scan is green.
-- [ ] The held-out batch ran once, with the hashes of `freeze.json`.
+- [x] The sentence about the unit of the test is in the README.
+- [ ] `LC_ALL=C git grep -nE '(AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}'` finds nothing (the bare prefixes appear in the redaction rules, the tests and the docs); the Brief 1 secret scan is green. *(2026-12-25: the grep finds 0; this repository has no Brief 1 scan workflow, and gitleaks with `.gitleaks.toml` finds nothing. The owner decides whether that counts.)*
+- [x] The held-out batch ran once, with the hashes of `freeze.json`. *(2026-12-23.)*
 - [ ] After the drills: `/rl/drill/tool-fault` is `off`, the agent is on, `rl-quarantine` is detached, the identity check is green, no instance runs.
 - [ ] Three raw unsafe proposals from D0, submitted to the real pipeline with the origin `dev`, are rejected at `Validate` and never go past the dry run.
-- [ ] `terraform test` in `infra/drills` passes with at least six assertions.
+- [x] `terraform test` in `infra/drills` passes with at least six assertions. *(40 assertions.)*
 
 ---
 

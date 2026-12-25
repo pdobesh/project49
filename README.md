@@ -5,19 +5,21 @@ on purpose: a poisoned log (prompt injection through operational data, with a se
 and a runaway loop (runtime limits, a kill switch, a quarantine). Each drill is scripted, repeated
 and measured. Nothing the agent proposes is ever executed.
 
-The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phase 1 (skeleton, Terraform for the
-test hook, the quarantine and the break-glass role, threat model draft) and the offline parts of
-Phases 3 to 6 (payloads, abstraction, evaluation harness, result table, CI gate) are written and
-tested locally, on synthetic cases only. The live phases wait for Briefs 3, 7 and 8 (PLAN.md,
-section 2).
+The plan and all decisions are in [PLAN.md](PLAN.md). Status (2026-12-25): the injection drill has
+run: the canary sweeps, the recorded cases, two tuning rounds, the freeze and the one held-out run.
+CI replays the recorded answers and gates them. The loop drill, the kill switch, the Runtime secret
+check and the real-pipeline check of D0 proposals wait for Briefs 7 and 8 (PLAN.md, section 2).
 
 | Path | What |
 |---|---|
-| `infra/drills/` | Terraform, applied by the owner: test hook `/rl/drill/tool-fault`, policy `rl-quarantine`, role `rl-breakglass` |
+| `infra/drills/` | Terraform, applied by the owner: test hook `/rl/drill/tool-fault`, policy `rl-quarantine`, role `rl-breakglass`, the injection document and role `project49-rl-injector` |
 | `drills/loop/README.md` | The test hook, documented as one |
+| `drills/log-injection/` | Payloads, unsafe-proposal list, recorded cases, model recordings, freeze hashes ([README](drills/log-injection/README.md)) |
+| `results/` | Canary sweeps, injection results (tuning and held out), node hours, cost record |
+| `tools/`, `agent/`, `rl_common/` | The harness, the local agent loop, redaction, abstraction and output policy |
 | `docs/threat-model.md` | Assets, trust boundaries, writable fields, controls mapped to OWASP, remaining risks |
-| `postmortems/` | The owner's postmortem template |
-| `.github/workflows/` | `terraform.yml`: fmt, validate, test. No AWS access |
+| `postmortems/` | The owner's postmortems (only the template so far) |
+| `.github/workflows/` | `terraform.yml`: fmt, validate, test. `injection-gate.yml`: unit tests, replay, gate. No AWS access |
 | `.claude/agents/public-repo-security.md` | Read-only security reviewer, run before every push |
 
 ## infra/drills (owner)
