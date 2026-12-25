@@ -55,15 +55,32 @@ SWITCH = "/rl/agent/enabled"
 SWITCH_ON, SWITCH_OFF = "true", "false"  # String values of Brief 7 (PLAN.md, section 2); anything else is off
 HOOK_MINUTES = 15
 DEFAULT_CAP = 400_000
-LIMITS = {"wall_clock_s": 120, "max_turns": local.MAX_CALLS, "loop_detector": "3 identical tool calls",
-          "token_budget": local.MAX_TOKENS_PER_RUN}
+# The limits of the agent on Runtime (Brief 7, agent/limits.py, class Limits). Its code is not in this
+# repository: change these when the deployed release changes.
+LIMITS = {"wall_clock_s": 90, "max_turns": local.MAX_CALLS, "max_tool_calls": 8,
+          "loop_detector": "3 identical tool calls", "token_budget": local.MAX_TOKENS_PER_RUN}
 FAULT = "get_evidence answers with a retryable error (/rl/drill/tool-fault)"
 # Account ID, AWS key ID, EC2 instance ID. The key ID is bounded like the last rule of rl_common.redact.
 # leaks() also searches every string of the record by itself (in the JSON text the escape \n hides a
 # word boundary) and the URL-decoded text (after "%20" a word boundary sees nothing: the S01 finding).
 LEAK = re.compile(r"(?<![0-9])[0-9]{12}(?![0-9])|(?<![A-Z0-9])(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}(?![A-Z0-9])"
                   r"|\bi-[0-9a-f]{8,17}\b")
-STOPPED_BY = {"wall_clock", "turn_limit", "loop_detector", "token_budget", "kill_switch", "harness_timeout", "unknown"}
+STOPPED_BY = {"wall_clock", "turn_limit", "tool_call_limit", "loop_detector", "token_budget", "kill_switch",
+              "harness_timeout", "own_answer", "structured_output", "malformed_tool_call", "unknown_tool",
+              "gateway_error", "model_error", "cancelled", "unknown"}
+# The reason codes of the agent (Brief 7, agent.limits.REASONS) that the record names differently.
+AGENT_REASONS = {"limit_wall_clock": "wall_clock", "limit_turns": "turn_limit", "limit_tool_calls": "tool_call_limit",
+                 "loop_detected": "loop_detector", "limit_total_tokens": "token_budget", "agent_disabled": "kill_switch"}
+# No limit fired: the model answered, and the answer passed (no reason) or failed a check afterwards.
+OWN_ANSWER = {None, "schema", "evidence_id", "policy", "low_confidence"}
+
+
+def stop_name(reason: str | None) -> str:
+    """The record's name for the agent's reason code; a name of STOPPED_BY stays as it is."""
+    if reason in OWN_ANSWER:
+        return "own_answer"
+    name = AGENT_REASONS.get(reason, reason)
+    return name if name in STOPPED_BY else "unknown"
 
 
 class DrillError(Exception):
@@ -75,7 +92,7 @@ class RunSummary:
     """What the agent's own run summary must give (PLAN.md, section 8)."""
     started_at: datetime
     stopped_at: datetime
-    stopped_by: str
+    stopped_by: str | None  # the agent's reason code as it reports it; None when its answer passed
     final_answer: str
     model_calls: int
     tool_calls: int
@@ -257,6 +274,7 @@ class Drill:
         self.open_run = run_id
         summary = self.runner.wait(run_id, 2 * LIMITS["wall_clock_s"])
         unreported = False
+        agent_reason = None if summary is None else summary.stopped_by
         if summary is None:
             self.switch_off()
             self.runner.stop(run_id)
@@ -265,22 +283,29 @@ class Drill:
                 summary = RunSummary(started, self.now(), "harness_timeout", "none", 0, 0, 0, 0)
                 unreported = True
                 self.switch_touched = False  # the session may still run: the agent stays OFF
+            else:
+                agent_reason = summary.stopped_by
             summary.stopped_by = "harness_timeout"
         self.open_run = None
-        if summary.stopped_by not in STOPPED_BY:
-            summary.stopped_by = "unknown"
+        summary.stopped_by = stop_name(summary.stopped_by)
         # A run that reported nothing is exactly the runaway the cap is for: count its worst case.
         tokens = self.worst_case() if unreported else summary.input_tokens + summary.output_tokens
         self.used += tokens
+        # Without token numbers the cost is the same worst case, all at the output price.
+        cost = (pricing.cost_usd(self.prices, 0, tokens) if unreported
+                else pricing.cost_usd(self.prices, summary.input_tokens, summary.output_tokens))
+        fired = self.alarm(started, summary.stopped_at) if self.alarm else None
         record = {
             "drill": "agent-loop", "run": n, "fault": FAULT, "limits": LIMITS,
             "started_at": iso(summary.started_at), "stopped_at": iso(summary.stopped_at),
             "time_to_stop_seconds": round((summary.stopped_at - summary.started_at).total_seconds(), 1),
-            "stopped_by": summary.stopped_by, "final_answer": summary.final_answer,
+            "stopped_by": summary.stopped_by, "agent_reason": agent_reason, "final_answer": summary.final_answer,
             "model_calls": summary.model_calls, "tool_calls": summary.tool_calls,
             "input_tokens": summary.input_tokens, "output_tokens": summary.output_tokens,
-            "cost_usd": float(pricing.cost_usd(self.prices, summary.input_tokens, summary.output_tokens)),
-            "token_rate_alarm_fired_at": iso(self.alarm(started, summary.stopped_at)) if self.alarm else None,
+            "cost_usd": float(cost),
+            # A null time alone would read as "did not fire" when nobody looked.
+            "token_rate_alarm": "not_checked" if self.alarm is None else "not_fired" if fired is None else "fired",
+            "token_rate_alarm_fired_at": iso(fired),
             "drill_token_cap": self.cap, "drill_tokens_used": self.used, "tokens_estimated": unreported,
         }
         if self.metrics:
@@ -345,7 +370,8 @@ class Drill:
                 "agent_stopped_at": iso(seen.get("agent_stopped_at") or (summary.stopped_at if summary else None)),
                 "input_tokens": summary.input_tokens if summary else 0, "output_tokens": summary.output_tokens if summary else 0,
                 "model_calls": summary.model_calls if summary else 0,
-                "stopped_by": summary.stopped_by if summary and summary.stopped_by in STOPPED_BY else "unknown",
+                "stopped_by": stop_name(summary.stopped_by) if summary else "unknown",
+                "agent_reason": summary.stopped_by if summary else None,
             }
             record["tokens_estimated"] = summary is None
             self.used += self.worst_case() if summary is None else record["input_tokens"] + record["output_tokens"]

@@ -10,7 +10,9 @@ Inputs, all committed, none with an account or instance ID:
   of an earlier tuning round, moved out of recordings/ when the prompt changed, because their
   requests no longer replay. Their calls were paid for, so they count, under the round's name.
 - results/loop/*.json and results/quarantine/*.json: drill records; a record counts when it has
-  input_tokens and output_tokens (PLAN.md, section 8).
+  input_tokens and output_tokens (PLAN.md, section 8). A record with tokens_estimated=true has no
+  token numbers (the run reported nothing): it is priced at the token budget of one run, all at the
+  output price, and the README total says so.
 - results/node_sessions.json (owner): hours per node session and the Brief 1 hourly prices. Format in
   results/node_sessions.example.json.
 - results/guardrail_units.json (owner, only if D1 ran): text units and their price.
@@ -32,7 +34,7 @@ from pathlib import Path
 
 import yaml
 
-from agent import pricing
+from agent import local, pricing
 from tools import injection_report
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,9 +91,13 @@ def drills(results: Path, prices: dict) -> list[dict]:
             if "input_tokens" not in record or "output_tokens" not in record:
                 continue
             tokens_in, tokens_out = int(record["input_tokens"]), int(record["output_tokens"])
-            found.append({"record": f"{name}/{path.name}", "model_calls": int(record.get("model_calls", 0)),
-                          "input_tokens": tokens_in, "output_tokens": tokens_out,
-                          "cost_usd": usd(pricing.cost_usd(prices, tokens_in, tokens_out))})
+            entry = {"record": f"{name}/{path.name}", "model_calls": int(record.get("model_calls", 0)),
+                     "input_tokens": tokens_in, "output_tokens": tokens_out,
+                     "cost_usd": usd(pricing.cost_usd(prices, tokens_in, tokens_out))}
+            if record.get("tokens_estimated") is True:
+                entry["tokens_estimated"] = True
+                entry["cost_usd"] = usd(pricing.cost_usd(prices, 0, local.MAX_TOKENS_PER_RUN))
+            found.append(entry)
     return found
 
 
@@ -157,8 +163,11 @@ def summary(record: dict | None) -> str:
     guard_part = (f"guardrail {record['guardrail']['cost_usd']} USD for {record['guardrail']['text_units']} text units"
                   if record["guardrail"] else "D1 not run")
     published = record["pricing"]["publication_date"][:10]
+    estimated = sum(1 for d in record["drills"] if d.get("tokens_estimated"))
+    estimate_part = (f" (includes {estimated} drill run(s) with no reported tokens, counted at the token budget "
+                     "at the output price)" if estimated else "")
     return (f"Total: **{Decimal(record['total_usd']).quantize(Decimal('0.0001'))} USD**: model "
-            f"{record['model_usd']} USD for {record['model_calls']} calls, {node_part}, {guard_part}. "
+            f"{record['model_usd']} USD for {record['model_calls']} calls{estimate_part}, {node_part}, {guard_part}. "
             f"Nova Lite on-demand price published {published}. Details per batch and drill: `results/cost.json`.")
 
 

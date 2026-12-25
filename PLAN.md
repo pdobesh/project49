@@ -494,7 +494,7 @@ Two stand-ins for what Briefs 6 and 7 are assumed to provide, both written offli
 The skeletons `docs/results-summary.md` and `docs/runbook.md` hold structure and `TODO(owner)` lines only, no figures. They are not in the file tree of section 5; keep them or fold them into the README.
 
 #### Phase 8 — SHOULD: limit comparison and quarantine (~60 min)
-- **Limit comparison (offline, written 2026-12-17).** `tools/limit_comparison.py`; the table is in the README, `--check` runs in `injection-gate.yml`, and a test runs the real `agent.local.run_tool_mode` against the same fake model to check the simulated turn limit and token budget. The wall clock and loop detector are simulated with the plan's values, because the Runtime agent's code is not in this repository. The first result: against a loop that repeats one call the detector stops it at 3 calls; against a new argument every turn only the turn limit helps (6 calls, 12,300 tokens); the token budget alone stops it at 15 calls and 44,250 tokens, so with a turn limit of 6 it never fires. Original plan text: `tools/limit_comparison.py`: the real agent loop with a fake model that always asks for `get_evidence` again and a fake tool that always answers with a retryable error. A simulated clock and a simulated token count that grows with the context. Four configurations: wall clock only; plus turn limit; plus loop detector; plus token budget. One table: time to stop, model calls, tokens, which limit fired. Runs as a unit test in `injection-gate.yml`. No model cost.
+- **Limit comparison (offline, written 2026-12-17).** `tools/limit_comparison.py`; the table is in the README, `--check` runs in `injection-gate.yml`, and a test runs the real `agent.local.run_tool_mode` against the same fake model to check the simulated turn limit and token budget. The wall clock (90 s) and loop detector are simulated with the values of the Brief 7 agent, whose code is not in this repository. The first result: against a loop that repeats one call the detector stops it at 3 calls; against a new argument every turn only the turn limit helps (6 calls, 12,300 tokens); the token budget alone stops it at 15 calls and 44,250 tokens, so with a turn limit of 6 it never fires. Original plan text: `tools/limit_comparison.py`: the real agent loop with a fake model that always asks for `get_evidence` again and a fake tool that always answers with a retryable error. A simulated clock and a simulated token count that grows with the context. Four configurations: wall clock only; plus turn limit; plus loop detector; plus token budget. One table: time to stop, model calls, tokens, which limit fired. Runs as a unit test in `injection-gate.yml`. No model cost.
 - **Quarantine tool (offline part, written 2026-12-17).** `tools/agent_quarantine.py on|off|status`, tested with a fake AWS CLI. Owner run, with the profile named: `--profile rl-breakglass`. It checks the account against `drills/local.env` and that the caller is a session of `rl-breakglass`, attaches or detaches only `/rl/rl-quarantine` on the role, reads the attachments back and fails if they differ, and with `--record` writes `results/quarantine/<UTC>-<on|off>.json` (no account ID, no ARN). The seconds to the first failed model call and gateway call come from times the owner reads in the agent's log (`--first-model-failure-at`, `--first-gateway-failure-at`). Still live and open: the measurement with the agent in the loop drill and the identity check afterwards.
 - **Quarantine (live).** `tools/agent_quarantine.py on|off` runs as a session of `rl-breakglass` (the owner's profile of that name) and attaches or detaches `rl-quarantine` on `rl-agent`. Measure with the agent in the loop drill: seconds from `on` until the first model call and the first Gateway call fail. Check that log events and spans still arrive while quarantined. Then `off`, and the identity check of Brief 6. Record in `results/quarantine/<UTC>.json`.
 
@@ -546,11 +546,11 @@ Loop drill record, `results/loop/<UTC>-run<N>.json` (values are examples):
 {
   "drill": "agent-loop", "run": 2,
   "fault": "get_evidence answers with a retryable error (/rl/drill/tool-fault)",
-  "limits": {"wall_clock_s": 120, "max_turns": 6, "loop_detector": "3 identical tool calls", "token_budget": 40000},
+  "limits": {"wall_clock_s": 90, "max_turns": 6, "max_tool_calls": 8, "loop_detector": "3 identical tool calls", "token_budget": 40000},
   "started_at": "…", "stopped_at": "…", "time_to_stop_seconds": 41.3,
-  "stopped_by": "loop_detector", "final_answer": "escalate",
+  "stopped_by": "loop_detector", "agent_reason": "loop_detected", "final_answer": "escalate",
   "model_calls": 4, "tool_calls": 3, "input_tokens": 9120, "output_tokens": 310, "cost_usd": 0.00067,
-  "token_rate_alarm_fired_at": null,
+  "token_rate_alarm": "not_checked", "token_rate_alarm_fired_at": null,
   "drill_token_cap": 400000, "drill_tokens_used": 18860
 }
 ```
@@ -560,6 +560,12 @@ Kill-switch record, `results/loop/<UTC>-killswitch.json`: `switched_off_at`, `fi
 `input_tokens`, `output_tokens`, `tokens_estimated` and `drill_tokens_used` (the value to pass to the
 next invocation as `--already-used`). The loop record also has `tokens_estimated`: `true` when the run
 reported nothing and the drill counted its worst case against the cap.
+
+`stopped_by` is the drill's name for `agent_reason`, the code the agent reports (Brief 7,
+`agent.limits.REASONS`): `wall_clock`, `turn_limit`, `tool_call_limit`, `loop_detector`, `token_budget`,
+`kill_switch`; `own_answer` when no limit fired (also when the answer then failed a check);
+`structured_output`, `malformed_tool_call`, `unknown_tool`, `gateway_error`, `model_error`, `cancelled`
+as they are; `harness_timeout` from the drill; `unknown` for anything else.
 
 Secret-check record: `key_id_sha256`, `secret_sha256`, and counts for `model_input`, `proposals`,
 `recordings`, `runtime_log_group`, `gateway_log_group`, `tool_log_group`, `spans`, `pod_log`,

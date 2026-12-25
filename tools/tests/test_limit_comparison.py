@@ -96,3 +96,10 @@ def test_render_names_the_assumptions():
     text = lc.render()
     assert "Simulation, no model and no AWS" in text and "whose code is not here" in text
     assert f"token budget {lc.TOKEN_BUDGET:,}" in text
+
+
+def test_the_values_are_those_of_the_loop_drill():
+    from tools import loop_drill as ld
+    assert ld.LIMITS["wall_clock_s"] == lc.WALL_CLOCK_S == 90
+    assert ld.LIMITS["max_turns"] == lc.MAX_TURNS and ld.LIMITS["token_budget"] == lc.TOKEN_BUDGET
+    assert ld.LIMITS["max_tool_calls"] > lc.MAX_TURNS, "otherwise the simulation needs the tool call limit"
