@@ -321,6 +321,84 @@ def test_an_open_run_is_stopped_and_charged_after_an_error_or_ctrl_c(tmp_path):
         assert params.values[ld.SWITCH] == ld.SWITCH_ON, "the drill never turned it off, so it does not touch it"
 
 
+def test_a_switch_turned_off_by_someone_else_during_the_drill_stays_off(tmp_path):
+    d, runner, params = drill(tmp_path)
+    real = runner.wait
+    runner.wait = lambda *a: (params.values.__setitem__(ld.SWITCH, ld.SWITCH_OFF), real(*a))[1]
+    with pytest.raises(ld.DrillError, match="switched off"):
+        d.run(3)
+    assert runner.started == 1 and params.values[ld.SWITCH] == ld.SWITCH_OFF and len(records(tmp_path)) == 1
+
+
+def test_a_harness_timeout_does_not_switch_on_an_agent_that_was_already_off(tmp_path):
+    d, runner, params = drill(tmp_path, runner=FakeRunner(Clock(), hangs=True))
+    real = runner.wait
+    runner.wait = lambda *a: (params.values.__setitem__(ld.SWITCH, ld.SWITCH_OFF), real(*a))[1]
+    assert d.run(1)[0]["stopped_by"] == "harness_timeout"
+    assert params.values[ld.SWITCH] == ld.SWITCH_OFF
+
+
+def test_a_harness_timeout_record_survives_a_cleanup_failure(tmp_path):
+    d, _, _ = drill(tmp_path, runner=FakeRunner(Clock(), hangs=True), params=FakeParams(stuck_hook=True))
+    with pytest.raises(ld.DrillError, match="NOT off"):
+        d.run(1)
+    [record] = records(tmp_path)
+    assert record["stopped_by"] == "harness_timeout" and d.used == 5250
+
+
+def test_the_kill_switch_record_names_the_stop_reason_and_model_calls(tmp_path):
+    d, _, _ = drill(tmp_path)
+    r = d.kill_switch()
+    assert r["stopped_by"] == "loop_detector" and r["model_calls"] == 4
+
+
+def test_a_kill_switch_run_without_a_refusal_is_written_and_fails(tmp_path):
+    d, runner, params = drill(tmp_path)
+    runner.observe_refusal = lambda *a: {}
+    with pytest.raises(ld.DrillError, match="not exercised"):
+        d.kill_switch()
+    [record] = records(tmp_path)
+    assert record["seconds_to_refusal"] is None
+    assert params.values[ld.SWITCH] == ld.SWITCH_ON and params.values[ld.HOOK] == "off"
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_a_switch_that_stays_off_after_a_harness_timeout_is_said_aloud(tmp_path, readable):
+    messages = []
+    d, runner, params = drill(tmp_path, runner=FakeRunner(Clock(), hangs=True))
+    d.log = messages.append
+    real_wait, real_get = runner.wait, params.get
+
+    def get(name):
+        if name == ld.SWITCH and not readable:
+            raise ld.DrillError("throttled")
+        return real_get(name)
+
+    def wait(*a):
+        if readable:
+            params.values[ld.SWITCH] = ld.SWITCH_OFF
+        else:
+            params.get = get
+        return real_wait(*a)
+
+    runner.wait = wait
+    d.run(1)
+    assert params.values[ld.SWITCH] == ld.SWITCH_OFF
+    assert any("stays 'false' after this drill" in m for m in messages)
+
+
+def test_after_the_switch_is_restored_a_later_message_does_not_call_it_off(tmp_path):
+    messages = []
+    d, runner, params = drill(tmp_path, runner=FakeRunner(Clock(), hangs=True))
+    d.log = messages.append
+    assert d.run(1)[0]["stopped_by"] == "harness_timeout" and params.values[ld.SWITCH] == ld.SWITCH_ON
+    runner.stop = lambda run_id: (_ for _ in ()).throw(ld.DrillError("no stop"))
+    runner.wait = lambda *a: (_ for _ in ()).throw(ld.DrillError("boom"))
+    with pytest.raises(ld.DrillError, match="boom"):
+        d.run(1)
+    assert any("was not touched" in m for m in messages) and not any("is left OFF" in m for m in messages)
+
+
 def test_a_negative_already_used_is_refused(tmp_path):
     with pytest.raises(ld.DrillError, match="negative"):
         drill(tmp_path, already_used=-1)

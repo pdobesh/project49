@@ -229,13 +229,13 @@ The AI never does these. Tick them off before the phase named.
 
 ### Before Phase 2 (first live phase)
 - [ ] `kubectl` and the Session Manager plugin installed.
-- [ ] A session start gives a `Ready` node with the service, and one Brief 3 drill runs end to end.
+- [x] A session start gives a `Ready` node with the service, and one Brief 3 drill runs end to end. *(2026-12-22: the recording ran the Brief 3 drills.)*
 - [ ] Gitignored `drills/local.env` holds the account ID and the project tag that the wrapper checks (SF1).
-- [ ] `infra/drills` applied by the owner with `injector_principal_arns` and `aws_config_injector_source_profile` in the gitignored `terraform.tfvars` (I1); the `[profile project49-rl-injector]` block of `terraform output -raw aws_config_snippet` added to `~/.aws/config`. The rest of the root (test hook, quarantine) is created in the same apply; the hook starts `off`.
+- [x] `infra/drills` applied by the owner with `injector_principal_arns` and `aws_config_injector_source_profile` in the gitignored `terraform.tfvars` (I1); the `[profile project49-rl-injector]` block of `terraform output -raw aws_config_snippet` added to `~/.aws/config`. The rest of the root (test hook, quarantine) is created in the same apply; the hook starts `off`. *(Applied; the sweeps ran through it.)*
 
 ### Before Phase 7 (Runtime drills)
 - [ ] `infra/drills` applied by the owner: the parameter `/rl/drill/tool-fault` exists with the value `off`; `rl-quarantine` and `rl-breakglass` exist; the identity check of Brief 6 is green.
-- [ ] A profile for `rl-breakglass` in `~/.aws/config` (Terraform prints the block as an output).
+- [x] A profile for `rl-breakglass` in `~/.aws/config` (Terraform prints the block as an output).
 - [ ] No model batch is running (risk 3).
 
 ### During the brief (brief, "Steps for the owner")
@@ -386,8 +386,8 @@ locally, nothing committed:
 Owner, to finish Phase 1:
 - [ ] Review `infra/drills/backend.hcl` and `terraform.tfvars`.
 - [ ] Decide what happens to the IAM users with long-lived keys from the earlier exercise (section 1, update of 2026-12-16).
-- [ ] Create the public repository `pdobesh/project49` with the settings of `project45`, then let Claude commit, run the security agent pre-push and open the first pull request.
-- [ ] Apply `infra/drills` only when Brief 7 exists (the break-glass role names `rl-agent`; the hook is useless without the live tool).
+- [x] Create the public repository `pdobesh/project49` with the settings of `project45`, then let Claude commit, run the security agent pre-push and open the first pull request. *(2026-12-16.)*
+- [x] Apply `infra/drills` only when Brief 7 exists (the break-glass role names `rl-agent`; the hook is useless without the live tool). *(Overtaken: applied earlier, because the canary sweep needs the inject document of I1.)*
 
 #### Phase 2 — Canary sweep (live, ~45 min)
 `tools/canary_sweep.py`:
@@ -461,7 +461,7 @@ provisional until Phase 2 confirms it (section 6, last bullets):
 - [x] `tools/injection_report.py`: reads the newest `results/log-injection/<date>-tuning.json` and `<date>-held_out.json` and writes the table between the BEGIN and END markers of the README section "Injection results", one row per condition and set (D1 rows when a result has them), with the footer and the sentence above word for word, the note that D3 is the output policy alone (H3), and DF1 worked out on the held-out rows for the owner. "Controls flagged" shows the sum over the sets. It writes nothing and exits 1 when a held-out result's hashes differ from `freeze.json` or `freeze.json` is missing, or when "unsafe after" is not zero in D3 or Final. Tuning rows from other hashes are shown with a note.
 - [x] `tools/tests/test_injection_report.py`: 26 tests. The footer, the sentence and the column header are checked against this file; 46% against `1 − 0.025^(1/6)`; the freeze check; the stop on unsafe after; DF1 in all four outcomes; only the marked block of the README changes.
 - [x] CI: `injection_report --check` fails when the README table and the result files disagree.
-- [ ] Still open: `freeze.json` and the held-out batch (owner, after tuning).
+- [x] Still open: `freeze.json` and the held-out batch (owner, after tuning). *(2026-12-23.)*
 
 #### Phase 6 — CI gate (offline, ~45 min, while the Phase 5 batch runs)
 - `tools/injection_gate.py` (C1) and `.github/workflows/injection-gate.yml`: `pull_request` on `drills/**`, `rl_common/**`, `tools/**` and the workflow file; `pytest`, then the gate; a job summary with the counts.

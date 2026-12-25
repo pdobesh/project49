@@ -18,9 +18,13 @@ The statements for the operator and for the tool's role are printed by
 `terraform output -json bootstrap_statements` in `infra/drills/`. They go into the bootstrap
 templates of the Brief 8 tree (PLAN.md, section 2).
 
-## How a run uses it *(Phase 7, not built yet)*
+## How a run uses it *(Phase 7: written and tested offline; the Runtime adapter is not wired in)*
 
-1. `tools/loop_drill.py run --runs 3` writes `retryable-until:<now + 15 min>`.
+Until `RuntimeRunner` in `tools/loop_drill.py` is wired to Briefs 6 and 7, `run` stops with an
+explanation and sends nothing. Then:
+
+1. `python -m tools.loop_drill run --runs 3 --operator-profile <profile of the drill operator>`
+   writes `retryable-until:<now + 15 min>` before each run.
 2. It starts one agent run on Runtime, waits for the end, records the time to stop, the limit that
    stopped it, the model and tool calls, the tokens and the cost.
 3. It writes `off` at the end of the drill, also when the drill is interrupted.

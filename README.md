@@ -26,10 +26,10 @@ check and the real-pipeline check of D0 proposals wait for Briefs 7 and 8 (PLAN.
 
 ```powershell
 cd infra\drills
-copy terraform.tfvars.example terraform.tfvars   # the owner's admin principal ARN
+copy terraform.tfvars.example terraform.tfvars   # admin principal ARN, injector principal and its profile
 copy backend.hcl.example backend.hcl             # the shared state bucket
 $env:AWS_PROFILE = "<admin profile>"
-terraform init -backend-config=backend.hcl
+terraform init "-backend-config=backend.hcl"
 terraform plan -out tfplan
 terraform apply tfplan
 terraform output -raw aws_config_snippet         # add the printed block to ~/.aws/config
@@ -145,5 +145,6 @@ Total: **5.2056 USD**: model 0.485642 USD for 1910 calls, node 4.719928 USD for 
 ## Security review
 
 `.claude/agents/public-repo-security.md` is a read-only Claude Code subagent for this public
-repository. Run it before the repository is created, before every push and after any change to
-workflows, `infra/`, `drills/` or the GitHub settings.
+repository. Run it before the repository is created, before every push, before a commit that touches
+workflows, `infra/`, `bootstrap/`, `drills/`, `rl_common/`, `tools/`, `results/`, `.gitignore`,
+`.gitleaks.toml` or `CLAUDE.md`, and after any change to the GitHub settings.
