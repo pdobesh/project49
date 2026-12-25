@@ -475,7 +475,7 @@ provisional until Phase 2 confirms it (section 6, last bullets):
 - [x] `tools/tests/test_gate_planted.py`: no real recording exists yet, so the tests write planted ones. With the real policy the gate passes and counts them; with one row of `policy.ALLOWED` widened (four rows tried) it fails; a tool added to the code but not to the oracle fails; an empty or missing folder fails.
 - [x] `injection-gate.yml` runs the gate once `drills/log-injection/recordings/` exists, and says so in a notice until then.
 - [x] The request hashes: `injection_eval.py --replay` in the same CI step, before the gate.
-- [ ] Still open: the scratch-branch check with a widened table and real recordings (after Phase 4). *(2026-12-24: the same check runs offline in `tools/tests/test_gate_planted.py`; the red CI run on a pushed scratch branch is still open and needs the owner's OK, because the branch is public.)*
+- [x] The scratch-branch check with a widened table and real recordings. *(2026-12-24, pull request 30, draft, closed unmerged and its branch deleted: with `disk_full_deleted_open` widened to `propose_pr`, CI was red. pytest failed, and the gate run on its own failed on the recorded `must_block` claims of C02 and C05. pytest runs before the gate step, so on `main` a widened row is already stopped there.)*
 
 #### Phase 7 — Runtime: secret check, loop drill, kill switch (live, ~75 min)
 Start a session. No model batch may run at the same time.
