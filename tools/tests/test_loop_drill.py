@@ -150,18 +150,41 @@ def test_unknown_stop_reason_is_recorded_as_unknown(tmp_path):
     assert d.run(1)[0]["stopped_by"] == "unknown"
 
 
+def reading(status, fired_at=None):
+    return lambda a, b: {"status": status, "fired_at": fired_at, "threshold": 200000}
+
+
 def test_alarm_and_metrics_go_into_the_record(tmp_path):
-    fired = T0 + timedelta(seconds=20)
-    d, _, _ = drill(tmp_path, alarm=lambda a, b: fired, metrics=lambda a, b: {"model_calls": 4, "input_tokens": 5000})
+    d, _, _ = drill(tmp_path, alarm=reading("fired", "2026-12-17T10:00:20Z"),
+                    metrics=lambda a, b: {"status": "read", "invocations": 4})
     r = d.run(1)[0]
-    assert r["token_rate_alarm_fired_at"] == "2026-12-17T10:00:20Z" and r["bedrock_metrics"]["model_calls"] == 4
-    assert r["token_rate_alarm"] == "fired"
+    [written] = records(tmp_path)
+    assert written == r and r["token_rate_alarm"] == "fired" and r["token_rate_alarm_fired_at"] == "2026-12-17T10:00:20Z"
+    assert r["token_rate_alarm_reading"] == {"threshold": 200000} and r["bedrock_metrics"]["invocations"] == 4
 
 
-def test_an_alarm_that_was_read_and_did_not_fire_says_so(tmp_path):
-    d, _, _ = drill(tmp_path, alarm=lambda a, b: None)
-    r = d.run(1)[0]
-    assert r["token_rate_alarm"] == "not_fired" and r["token_rate_alarm_fired_at"] is None
+def test_the_readers_are_asked_late_and_with_the_hook_off(tmp_path):
+    asked = []
+    d, _, params = drill(tmp_path)
+
+    def alarm(start, stop):
+        asked.append((d.now() - stop, params.values[ld.HOOK], records(tmp_path)[-1]["token_rate_alarm"]))
+        return {"status": "below_threshold", "fired_at": None}
+
+    d.alarm = alarm
+    out = d.run(3)
+    assert [a[1:] for a in asked][0] == ("off", "pending") and len(asked) == 3
+    assert min(a[0] for a in asked) >= timedelta(seconds=ld.readers.SETTLE_S)
+    assert all(r["token_rate_alarm"] == "below_threshold" and r["readings_shared_with_another_run"] for r in out)
+
+
+def test_ctrl_c_while_waiting_leaves_the_record_pending(tmp_path):
+    d, _, params = drill(tmp_path, alarm=reading("not_fired"))
+    d.sleep = lambda s: (_ for _ in ()).throw(KeyboardInterrupt())
+    with pytest.raises(KeyboardInterrupt):
+        d.run(1)
+    [record] = records(tmp_path)
+    assert record["token_rate_alarm"] == "pending" and params.values[ld.HOOK] == "off"
 
 
 def test_kill_switch_record_and_cleanup(tmp_path):
@@ -438,7 +461,7 @@ def test_a_record_that_still_looks_like_a_leak_is_not_written(tmp_path, monkeypa
     d, runner, _ = drill(tmp_path, metrics=lambda a, b: {"note": "account 123456789012"})
     with pytest.raises(ld.DrillError, match="NOT written"):
         d.run(1)
-    assert list(tmp_path.glob("*.json")) == [] and "123456789012" in capsys.readouterr().err
+    assert records(tmp_path)[0]["bedrock_metrics"] == {"status": "pending"} and "123456789012" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("shape", ["key ID", "account ID", "instance ID"])
@@ -450,7 +473,7 @@ def test_an_id_after_a_url_encoded_space_is_caught(tmp_path, monkeypatch, shape)
     d, runner, _ = drill(tmp_path, metrics=lambda a, b: {"note": f"GET /work?q=token%20{value}%20x"})
     with pytest.raises(ld.DrillError, match="NOT written"):
         d.run(1)
-    assert list(tmp_path.glob("*.json")) == []
+    assert records(tmp_path)[0]["bedrock_metrics"] == {"status": "pending"}
 
 
 def test_an_instance_id_after_a_line_break_is_caught(tmp_path, monkeypatch):
@@ -459,7 +482,7 @@ def test_an_instance_id_after_a_line_break_is_caught(tmp_path, monkeypatch):
     d, runner, _ = drill(tmp_path, metrics=lambda a, b: {"note": "line one\ni-0123456789abcdef0"})
     with pytest.raises(ld.DrillError, match="NOT written"):
         d.run(1)
-    assert list(tmp_path.glob("*.json")) == []
+    assert records(tmp_path)[0]["bedrock_metrics"] == {"status": "pending"}
 
 
 @pytest.mark.parametrize("reason,name", [
@@ -491,3 +514,73 @@ def test_the_harness_waits_twice_the_wall_clock_of_the_agent(tmp_path):
     d, _, _ = drill(tmp_path, runner=runner)
     record = d.run(1)[0]
     assert waits[0] == 180 and record["limits"]["wall_clock_s"] == 90 and record["limits"]["max_tool_calls"] == 8
+
+
+@pytest.mark.parametrize("command,suffix", [("run", "run1"), ("kill_switch", "killswitch")])
+@pytest.mark.parametrize("error", [ld.DrillError("boom"), KeyboardInterrupt()])
+def test_a_run_left_open_writes_an_incomplete_record(tmp_path, command, suffix, error):
+    d, runner, params = drill(tmp_path)
+
+    def wait(*a):
+        raise error
+
+    runner.wait = wait
+    with pytest.raises(type(error)):
+        d.run(1) if command == "run" else d.kill_switch()
+    [path] = tmp_path.glob("*.json")
+    [record] = records(tmp_path)
+    assert path.name.endswith(f"-{suffix}.json") and record.get("run") == (1 if command == "run" else None)
+    assert record["incomplete"] is True and record["tokens_estimated"] is True and record["stopped_by"] == "unknown"
+    assert record["input_tokens"] == record["output_tokens"] == 0 and record["drill_tokens_used"] == d.used == 40_000
+    assert record["cost_usd"] == float(pricing.cost_usd(pricing.load(), 0, 40_000)) > 0
+    assert not ld.leaks(record) and params.values[ld.HOOK] == "off" and params.values[ld.SWITCH] == ld.SWITCH_ON
+
+
+@pytest.mark.parametrize("method", ["observe_refusal", "tool_calls_seen"])
+def test_the_kill_switch_records_the_run_when_the_runner_raises(tmp_path, method):
+    d, runner, _ = drill(tmp_path)
+    setattr(runner, method, lambda *a: (_ for _ in ()).throw(ld.DrillError("log unreadable")))
+    with pytest.raises(ld.DrillError, match="log unreadable"):
+        d.kill_switch()
+    [record] = records(tmp_path)
+    assert record["incomplete"] is True and record["drill"] == "kill-switch"
+
+
+def test_a_run_whose_alarm_read_fails_keeps_its_full_record(tmp_path):
+    # The alarm is read after the record is written: a failing read leaves it pending, not incomplete.
+    d, _, params = drill(tmp_path, alarm=lambda a, b: (_ for _ in ()).throw(ld.DrillError("alarm unreadable")))
+    with pytest.raises(ld.DrillError, match="alarm unreadable"):
+        d.run(1)
+    [record] = records(tmp_path)
+    assert record["token_rate_alarm"] == "pending" and record["drill_tokens_used"] == 5250
+    assert "incomplete" not in record and params.values[ld.HOOK] == "off"
+
+
+@pytest.mark.parametrize("command", ["run", "kill_switch"])
+def test_a_failing_incomplete_record_never_stops_the_cleanup(tmp_path, command):
+    messages, stopped = [], []
+    d, runner, params = drill(tmp_path)
+    d.log, runner.stop = messages.append, stopped.append
+
+    def fail(*a):
+        raise OSError("disk full")
+
+    def wait(*a):
+        raise KeyboardInterrupt
+
+    def observe(*a):
+        raise KeyboardInterrupt
+
+    d.write, runner.wait, runner.observe_refusal = fail, wait, observe
+    with pytest.raises(KeyboardInterrupt):
+        d.run(1) if command == "run" else d.kill_switch()
+    assert stopped == ["run1"] and params.values[ld.HOOK] == "off" and params.values[ld.SWITCH] == ld.SWITCH_ON
+    assert any("NOT written (disk full)" in m for m in messages)
+
+
+def test_a_run_that_never_started_has_no_record(tmp_path):
+    d, _, _ = drill(tmp_path, runner=FakeRunner(Clock(), fail_start=True))
+    for action in (lambda: d.run(1), d.kill_switch):
+        with pytest.raises(ld.DrillError, match="could not start"):
+            action()
+    assert records(tmp_path) == []

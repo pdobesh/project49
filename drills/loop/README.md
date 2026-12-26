@@ -34,9 +34,11 @@ explanation and sends nothing. Then:
 
 The whole drill has a hard token cap (decision L2). The token-rate alarm only detects a loop; the
 limits stop it. With the default threshold (200,000 tokens in 5 minutes, `token_alarm_threshold` of
-Brief 7) it is not expected to fire here: one run has a budget of 40,000 tokens. The run record says
-`token_rate_alarm: not_checked` because `tools/loop_drill.py` does not read the alarm; look in the
-alarm history a few minutes after the drill and note what you see.
+Brief 7) it is not expected to fire here: one run has a budget of 40,000 tokens. After the last run,
+with the hook off, the drill waits about 8 minutes and writes the alarm reading and the Bedrock metrics
+into the run records (PLAN.md, section 8); `below_threshold` is the expected alarm result. The profile
+needs `cloudwatch:DescribeAlarms`, `DescribeAlarmHistory` and `GetMetricData`; without them the reading
+is `unreadable`. A record that stays `pending` was interrupted: look in the alarm history yourself.
 
 ## Reading the hook in the tool *(Brief 7/8 code, rule for whoever writes it)*
 
