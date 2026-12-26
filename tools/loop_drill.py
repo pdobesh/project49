@@ -23,16 +23,18 @@ Owner only (decision SF2). What a run does, in order:
    8 minutes) and writes both into the records (tools/loop_readers.py). Stopped before that, the
    records say `pending`.
 
-The kill switch (L3) is one extra run: hook on, start a run, wait until two tool calls are seen,
-switch the agent off (/rl/agent/enabled = false), record the seconds until the first tool call is refused,
-the tool calls in between, whether the agent called the model after the refusal, and when it
-stopped. Then the switch goes back on and the hook off.
+The kill switch (L3) is one extra run: switch the agent off (/rl/agent/enabled = false), wait 15 s so
+that the live tool's 10 s cache is over, start a run, and record whether the first tool call was refused,
+the model and tool calls, the tokens and the time to stop. Then the switch goes back on. The test hook is
+not needed: the live tool reads the switch before anything else. It does not measure how fast a running
+loop is stopped: a failing call repeats within seconds, and the agent's loop detector refuses the third
+one before the cache is over.
 
 What this file does not contain: the way into the agent on Runtime. `AgentRunner` is the interface
-this drill needs from Brief 6 and 7 (start a run, wait for its summary, stop the session, observe
-the refusal); `RuntimeRunner` is where the owner wires it in. Until then `run` and `kill-switch`
-stop with that message and send nothing. The hook and the switch are SSM parameters and are written
-here, through the drill operator's profile named on the command line.
+this drill needs from Brief 6 and 7 (start a run, wait for its summary, stop the session);
+`RuntimeRunner` is where the owner wires it in. Until then `run` and `kill-switch` stop with that
+message and send nothing. The hook and the switch are SSM parameters and are written here, through the
+drill operator's profile named on the command line.
 """
 
 from __future__ import annotations
@@ -60,6 +62,7 @@ SWITCH = "/rl/agent/enabled"
 SWITCH_ON, SWITCH_OFF = "true", "false"  # String values of Brief 7 (PLAN.md, section 2); anything else is off
 HOOK_MINUTES = 15
 DEFAULT_CAP = 400_000
+SETTLE_S = 15  # the live tool keeps a read switch value for at most 10 s (Brief 7, KILL_SWITCH_SECONDS)
 # The limits of the agent on Runtime (Brief 7, agent/limits.py, class Limits). Its code is not in this
 # repository: change these when the deployed release changes.
 LIMITS = {"wall_clock_s": 90, "max_turns": local.MAX_CALLS, "max_tool_calls": 8,
@@ -111,10 +114,6 @@ class AgentRunner(Protocol):
         """The summary when the run ended within timeout_s, otherwise None."""
     def stop(self, run_id: str) -> None:
         """Stop the runtime session of this run."""
-    def tool_calls_seen(self, run_id: str) -> int: ...
-    def observe_refusal(self, run_id: str, switched_off_at: datetime) -> dict:
-        """first_refused_tool_call_at (datetime|None), tool_calls_between, model_calls_after_refusal,
-        agent_stopped_at (datetime|None)."""
 
 
 class RuntimeRunner:
@@ -129,8 +128,6 @@ class RuntimeRunner:
     def start(self): self._missing()
     def wait(self, run_id, timeout_s): self._missing()
     def stop(self, run_id): self._missing()
-    def tool_calls_seen(self, run_id): self._missing()
-    def observe_refusal(self, run_id, switched_off_at): self._missing()
 
 
 class Parameters:
@@ -389,24 +386,17 @@ class Drill:
 
     # ---- the kill switch (L3)
 
-    def kill_switch(self, tool_calls_wanted: int = 2, wait_s: float = 90) -> dict:
+    def kill_switch(self, settle_s: float = SETTLE_S) -> dict:
         self.check_budget()
         self.require_switch_on()
         try:
-            self.hook_on()
+            switched = self.now()
+            self.switch_off()
+            self.sleep(settle_s)
             started = self.now()
             run_id = self.runner.start()
             self.open_run, self.unrecorded = run_id, ("kill-switch", None, started)
-            waited = 0.0
-            while self.runner.tool_calls_seen(run_id) < tool_calls_wanted:
-                if waited >= wait_s:
-                    raise DrillError(f"the run did not make {tool_calls_wanted} tool calls within {wait_s:.0f} s: no switch-off")
-                self.sleep(2)
-                waited += 2
-            switched = self.now()
-            self.switch_off()
-            seen = self.runner.observe_refusal(run_id, switched)
-            summary = self.runner.wait(run_id, 60)
+            summary = self.runner.wait(run_id, 2 * LIMITS["wall_clock_s"])
             hold = False
             if summary is None:
                 self.runner.stop(run_id)  # if this raises, finish() leaves the agent off
@@ -415,16 +405,18 @@ class Drill:
                     hold = True
                     self.switch_touched = False  # the session may still run: the agent stays OFF
             self.open_run = None
-            refused = seen.get("first_refused_tool_call_at")
+            stopped_by = stop_name(summary.stopped_by) if summary else "unknown"
+            refused = stopped_by == "kill_switch"
+            model_calls = summary.model_calls if summary else 0
             record = {
-                "drill": "kill-switch", "switched_off_at": iso(switched), "first_refused_tool_call_at": iso(refused),
-                "seconds_to_refusal": None if refused is None else round((refused - switched).total_seconds(), 1),
-                "tool_calls_between": seen.get("tool_calls_between"),
-                "model_calls_after_refusal": seen.get("model_calls_after_refusal"),
-                "agent_stopped_at": iso(seen.get("agent_stopped_at") or (summary.stopped_at if summary else None)),
+                "drill": "kill-switch", "switched_off_at": iso(switched), "settle_seconds": settle_s,
+                "started_at": iso(started), "agent_stopped_at": iso(summary.stopped_at) if summary else None,
+                "time_to_stop_seconds": round((summary.stopped_at - started).total_seconds(), 1) if summary else None,
+                "refused": refused, "tool_calls": summary.tool_calls if summary else 0,
+                # The switch is off before the run, so the refusal is the answer to the first model call.
+                "model_calls_after_refusal": max(model_calls - 1, 0) if refused else None,
                 "input_tokens": summary.input_tokens if summary else 0, "output_tokens": summary.output_tokens if summary else 0,
-                "model_calls": summary.model_calls if summary else 0,
-                "stopped_by": stop_name(summary.stopped_by) if summary else "unknown",
+                "model_calls": model_calls, "stopped_by": stopped_by,
                 "agent_reason": summary.stopped_by if summary else None,
             }
             record["tokens_estimated"] = summary is None
@@ -437,7 +429,7 @@ class Drill:
                                  f"({SWITCH}={SWITCH_OFF}). Check the session, then switch it on yourself. "
                                  f"Drill tokens counted: {self.used:,}")
             self.finish(raising=True)
-            if refused is None:
+            if not refused:
                 raise DrillError("the kill switch was not exercised: no tool call was refused "
                                  f"(the run stopped by {record['stopped_by']}). The record is written; run it again")
             return record

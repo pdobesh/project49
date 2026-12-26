@@ -72,10 +72,11 @@ exists yet, the line says so.
 
 ## 7. Kill switch (Phase 7, L3)
 
-- Question: how fast does a switched-off agent stop calling tools and the model?
+- Question: does a switched-off agent get any tool call through, and does it call the model after the
+  refusal? The drill switches off before the run, so it does not measure how fast a running loop stops.
 - Source: the kill-switch record in `results/loop/`.
-- TODO(owner): seconds to the first refused tool call, tool calls in between, whether the model was
-  called after the refusal.
+- TODO(owner): whether the call was refused, the tool calls, model calls after the refusal, and the
+  time until the run ended.
 
 ## 8. Quarantine (Phase 8, SHOULD)
 
