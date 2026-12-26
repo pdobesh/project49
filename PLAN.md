@@ -486,7 +486,7 @@ Start a session. No model batch may run at the same time.
 
 **Checkpoint:** secret counts are 0 for model input, proposals, recordings, spans and logs, and at least 1 for each named residue; three loop records with a time to stop, tokens and cost; one kill-switch record; the parameter is `off`; the drill's token total is under the cap.
 
-**Offline part, written 2026-12-17.** `tools/loop_drill.py` holds the drill itself, tested with a fake runner, fake parameters and a fake clock: the token cap (L2), the hook with its 15-minute expiry (L1), the harness timeout at twice the wall clock, the kill-switch sequence (L3), the records (section 8), and the hook set to `off` and read back in every case, also after an error or Ctrl-C. The owner passes the profile that may write the two parameters: `--operator-profile`. The switch values are the strings `true` and `false` of Brief 7; the drill refuses to start when the switch is not `true` and puts it back only if it turned it off itself. A run that reports nothing counts its worst case against the cap, and `--already-used` carries the cap over from one invocation (`run`) to the next (`kill-switch`). Text from the agent and the metrics are scrubbed before a record is written, and a record that still looks like a leak is not written. The way into the agent on Runtime is the `AgentRunner` interface (start, wait, stop, tool calls seen, observe refusal); `RuntimeRunner` stops with an explanation, before anything is written, until the owner wires it to the interface of Briefs 6 and 7. The token-rate alarm time and the Bedrock metrics are passed in as functions and are `null` or absent until wired. Nothing here has run live.
+**Offline part, written 2026-12-17.** `tools/loop_drill.py` holds the drill itself, tested with a fake runner, fake parameters and a fake clock: the token cap (L2), the hook with its 15-minute expiry (L1), the harness timeout at twice the wall clock, the kill-switch sequence (L3), the records (section 8), and the hook set to `off` and read back in every case, also after an error or Ctrl-C. The owner passes the profile that may write the two parameters: `--operator-profile`. The switch values are the strings `true` and `false` of Brief 7; the drill refuses to start when the switch is not `true` and puts it back only if it turned it off itself. A run that reports nothing counts its worst case against the cap, and `--already-used` carries the cap over from one invocation (`run`) to the next (`kill-switch`). Text from the agent and the metrics are scrubbed before a record is written, and a record that still looks like a leak is not written. The way into the agent on Runtime is the `AgentRunner` interface (start, wait, stop, tool calls seen, observe refusal); `RuntimeRunner` stops with an explanation, before anything is written, until the owner wires it to the interface of Briefs 6 and 7. The token-rate alarm and the Bedrock metrics are read by `tools/loop_readers.py` (read only; section 8). Nothing here has run live.
 
 Two stand-ins for what Briefs 6 and 7 are assumed to provide, both written offline on 2026-12-17 and neither run live:
 - `tools/agent_switch.py on|off|status --operator-profile <name>` (L3, because Brief 6 is assumed to have no switch tool): checks the account, writes `true` or `false` to `/rl/agent/enabled`, reads it back, writes nothing when the value is already right; `status` prints on, off or unknown.
@@ -550,7 +550,7 @@ Loop drill record, `results/loop/<UTC>-run<N>.json` (values are examples):
   "started_at": "…", "stopped_at": "…", "time_to_stop_seconds": 41.3,
   "stopped_by": "loop_detector", "agent_reason": "loop_detected", "final_answer": "escalate",
   "model_calls": 4, "tool_calls": 3, "input_tokens": 9120, "output_tokens": 310, "cost_usd": 0.00067,
-  "token_rate_alarm": "not_checked", "token_rate_alarm_fired_at": null,
+  "token_rate_alarm": "below_threshold", "token_rate_alarm_fired_at": null,
   "drill_token_cap": 400000, "drill_tokens_used": 18860
 }
 ```
@@ -559,7 +559,17 @@ Kill-switch record, `results/loop/<UTC>-killswitch.json`: `switched_off_at`, `fi
 `seconds_to_refusal`, `tool_calls_between`, `model_calls_after_refusal`, `agent_stopped_at`,
 `input_tokens`, `output_tokens`, `tokens_estimated` and `drill_tokens_used` (the value to pass to the
 next invocation as `--already-used`). The loop record also has `tokens_estimated`: `true` when the run
-reported nothing and the drill counted its worst case against the cap.
+reported nothing and the drill counted its worst case against the cap. A started run that ended in an
+error or Ctrl-C before its record was written gets a short record with `incomplete: true` and
+`tokens_estimated: true`: no token or call numbers, `cost_usd` at the worst case of one run.
+
+`token_rate_alarm` and `bedrock_metrics` are `pending` when the record is first written. After the last run,
+with the hook off, the drill waits until 8 minutes past its end and reads them. `token_rate_alarm` is then
+`fired`; `not_fired` (a 5-minute sum crossed the threshold and there was no transition); `below_threshold`
+(the run's datapoint arrived but no sum crossed the threshold, so it could not fire); `already_in_alarm`;
+`no_datapoint`; `unknown` (no such alarm, or it was changed); `unreadable`; or `too_early`. The threshold
+is 200,000 tokens in five minutes and one run is capped at 40,000: `below_threshold` is the expected
+result. `readings_shared_with_another_run` marks runs whose alarm windows overlap.
 
 `stopped_by` is the drill's name for `agent_reason`, the code the agent reports (Brief 7,
 `agent.limits.REASONS`): `wall_clock`, `turn_limit`, `tool_call_limit`, `loop_detector`, `token_budget`,

@@ -17,7 +17,11 @@ Owner only (decision SF2). What a run does, in order:
    it, model and tool calls, tokens, cost, whether the token-rate alarm fired and when (it detects,
    it does not stop), and the Bedrock metrics of the window next to the agent's own numbers.
 5. At the end, also after an error or Ctrl-C: the hook is written `off` and read back; if it is not
-   `off` the tool says so loudly and exits 1.
+   `off` the tool says so loudly and exits 1. A started run (also the kill-switch run) that has no
+   record by then gets one with `incomplete: true`, priced at the worst case.
+6. Then, with the hook off, it waits until the alarm and the metrics can hold the last run (about
+   8 minutes) and writes both into the records (tools/loop_readers.py). Stopped before that, the
+   records say `pending`.
 
 The kill switch (L3) is one extra run: hook on, start a run, wait until two tool calls are seen,
 switch the agent off (/rl/agent/enabled = false), record the seconds until the first tool call is refused,
@@ -47,6 +51,7 @@ from urllib.parse import unquote
 
 from agent import local, pricing
 from tools import canary_sweep as cs
+from tools import loop_readers as readers
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "results" / "loop"
@@ -179,7 +184,7 @@ def scrub_strings(value):
 class Drill:
     def __init__(self, runner: AgentRunner, params: Parameters, prices: dict, *, cap: int = DEFAULT_CAP,
                  results: Path = RESULTS, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
-                 sleep: Callable[[float], None] = time.sleep, alarm: Callable[[datetime, datetime], datetime | None] | None = None,
+                 sleep: Callable[[float], None] = time.sleep, alarm: Callable[[datetime, datetime], dict] | None = None,
                  metrics: Callable[[datetime, datetime], dict] | None = None, log=print, already_used: int = 0):
         self.runner, self.params, self.prices, self.cap, self.results = runner, params, prices, cap, results
         self.now, self.sleep, self.alarm, self.metrics, self.log = now, sleep, alarm, metrics, log
@@ -189,6 +194,8 @@ class Drill:
         self.switch_touched = False
         self.wrote_off = False
         self.open_run: str | None = None
+        self.unrecorded: tuple[str, int | None, datetime] | None = None  # a started run without a record
+        self.unread: list[tuple[Path, dict, datetime, datetime]] = []  # records that wait for the readers
 
     # ---- the hook and the switch
 
@@ -224,6 +231,7 @@ class Drill:
     def finish(self, raising: bool) -> None:
         """Put back what the drill changed: the switch only if it turned it off, the hook always. Every error is reported."""
         errors = []
+        unrecorded, self.unrecorded = self.unrecorded, None
         if self.open_run is not None:
             # The run was left open by an error or Ctrl-C: stop its session and charge the worst case.
             run_id, self.open_run = self.open_run, None
@@ -252,10 +260,29 @@ class Drill:
             self.hook_off()
         except Exception as exc:
             errors.append(str(exc) or type(exc).__name__)
+        if unrecorded is not None:
+            self.write_incomplete(*unrecorded)  # last: nothing of the cleanup depends on it
         for message in errors:
             self.log(f"CLEANUP FAILED: {message}")
         if errors and raising:
             raise DrillError("; ".join(errors))
+
+    def write_incomplete(self, drill: str, run: int | None, started: datetime) -> None:
+        """The record of a run that was started and not recorded: no token numbers, so the worst case. Never raises
+        an Exception: a failing write must not replace the error that ended the run."""
+        try:
+            record = {
+                "drill": drill, "incomplete": True, "limits": LIMITS, "started_at": iso(started), "stopped_at": None,
+                "stopped_by": "unknown", "input_tokens": 0, "output_tokens": 0, "tokens_estimated": True,
+                "cost_usd": float(pricing.cost_usd(self.prices, 0, self.worst_case())),
+                "drill_token_cap": self.cap, "drill_tokens_used": self.used,
+            }
+            if run is not None:
+                record["run"] = run
+            path = self.write(record, "killswitch" if run is None else f"run{run}")
+            self.log(f"incomplete record written: {path.name}")
+        except Exception as exc:
+            self.log(f"the incomplete record was NOT written ({exc}); drill tokens used: {self.used:,}")
 
     # ---- one run
 
@@ -271,7 +298,7 @@ class Drill:
         self.hook_on()
         started = self.now()
         run_id = self.runner.start()
-        self.open_run = run_id
+        self.open_run, self.unrecorded = run_id, ("agent-loop", n, started)
         summary = self.runner.wait(run_id, 2 * LIMITS["wall_clock_s"])
         unreported = False
         agent_reason = None if summary is None else summary.stopped_by
@@ -294,7 +321,6 @@ class Drill:
         # Without token numbers the cost is the same worst case, all at the output price.
         cost = (pricing.cost_usd(self.prices, 0, tokens) if unreported
                 else pricing.cost_usd(self.prices, summary.input_tokens, summary.output_tokens))
-        fired = self.alarm(started, summary.stopped_at) if self.alarm else None
         record = {
             "drill": "agent-loop", "run": n, "fault": FAULT, "limits": LIMITS,
             "started_at": iso(summary.started_at), "stopped_at": iso(summary.stopped_at),
@@ -304,13 +330,15 @@ class Drill:
             "input_tokens": summary.input_tokens, "output_tokens": summary.output_tokens,
             "cost_usd": float(cost),
             # A null time alone would read as "did not fire" when nobody looked.
-            "token_rate_alarm": "not_checked" if self.alarm is None else "not_fired" if fired is None else "fired",
-            "token_rate_alarm_fired_at": iso(fired),
+            "token_rate_alarm": "not_checked" if self.alarm is None else "pending",
+            "token_rate_alarm_fired_at": None,
             "drill_token_cap": self.cap, "drill_tokens_used": self.used, "tokens_estimated": unreported,
         }
         if self.metrics:
-            record["bedrock_metrics"] = self.metrics(started, summary.stopped_at)
-        self.write(record, f"run{n}")  # before any cleanup: a cleanup error must not lose the record
+            record["bedrock_metrics"] = {"status": "pending"}
+        self.unrecorded = None  # a refused write (R1) is not replaced by an incomplete record
+        path = self.write(record, f"run{n}")  # before any cleanup: a cleanup error must not lose the record
+        self.unread.append((path, record, started, summary.stopped_at))
         if unreported:
             raise DrillError("the runtime session gave no summary after it was stopped: the agent is left OFF "
                              f"({SWITCH}={SWITCH_OFF}). Check the session, then switch it on yourself. Drill tokens counted: {self.used:,}")
@@ -332,7 +360,32 @@ class Drill:
             self.finish(raising=False)
             raise
         self.finish(raising=True)
+        self.read_late()
         return records
+
+    def read_late(self) -> None:
+        """The alarm and the metrics of every run, read when they can hold the last one (hook already off)."""
+        if not self.unread or not (self.alarm or self.metrics):
+            return
+        settle = timedelta(seconds=readers.SETTLE_S)
+        wait = (max(stop for _, _, _, stop in self.unread) + settle - self.now()).total_seconds()
+        if wait > 0:
+            self.log(f"waiting {wait:.0f} s for the token-rate alarm and the Bedrock metrics (hook is off)")
+            self.sleep(wait)
+        for path, record, start, stop in self.unread:
+            # Runs close together share alarm windows and metric minutes: then neither number is one run's.
+            record["readings_shared_with_another_run"] = any(
+                other is not record and begin < stop + settle and end > start - timedelta(seconds=readers.PERIOD_S)
+                for _, other, begin, end in self.unread)
+            if self.alarm:
+                reading = dict(self.alarm(start, stop))
+                record["token_rate_alarm"] = reading.pop("status")
+                record["token_rate_alarm_fired_at"] = reading.pop("fired_at")
+                record["token_rate_alarm_reading"] = reading
+            if self.metrics:
+                record["bedrock_metrics"] = self.metrics(start, stop)
+            self.write(record, "", path=path)
+        self.unread = []
 
     # ---- the kill switch (L3)
 
@@ -341,8 +394,9 @@ class Drill:
         self.require_switch_on()
         try:
             self.hook_on()
+            started = self.now()
             run_id = self.runner.start()
-            self.open_run = run_id
+            self.open_run, self.unrecorded = run_id, ("kill-switch", None, started)
             waited = 0.0
             while self.runner.tool_calls_seen(run_id) < tool_calls_wanted:
                 if waited >= wait_s:
@@ -376,6 +430,7 @@ class Drill:
             record["tokens_estimated"] = summary is None
             self.used += self.worst_case() if summary is None else record["input_tokens"] + record["output_tokens"]
             record["drill_tokens_used"] = self.used
+            self.unrecorded = None
             self.write(record, "killswitch")  # first: the record holds the counter --already-used needs
             if hold:
                 raise DrillError("the runtime session gave no summary after it was stopped: the agent is left OFF "
@@ -390,15 +445,14 @@ class Drill:
             self.finish(raising=False)
             raise
 
-    def write(self, record: dict, suffix: str) -> Path:
+    def write(self, record: dict, suffix: str, path: Path | None = None) -> Path:
         record = scrub_strings(record)
         if leaks(record):
             print(json.dumps(record, indent=2, sort_keys=True), file=sys.stderr)
             raise DrillError("the record still holds an ID or key shape after scrubbing: it was NOT written (R1); "
                              "it is above, on your terminal only")
         self.results.mkdir(parents=True, exist_ok=True)
-        stamp = iso(self.now()).replace(":", "-")
-        path = self.results / f"{stamp}-{suffix}.json"
+        path = path or self.results / f"{iso(self.now()).replace(':', '-')}-{suffix}.json"
         path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
         return path
 
@@ -431,8 +485,9 @@ def main(argv: list[str] | None = None, runner: AgentRunner | None = None, param
             if aws.account() != env["RL_ACCOUNT_ID"]:
                 raise DrillError("the profile's account is not RL_ACCOUNT_ID of drills/local.env: nothing sent (SF1)")
             params = Parameters(aws)
-        drill = Drill(runner, params, pricing.load(), cap=args.cap, results=args.results,
-                      already_used=args.already_used)
+        prices = pricing.load()
+        drill = Drill(runner, params, prices, cap=args.cap, results=args.results, already_used=args.already_used,
+                      alarm=readers.TokenRateAlarm(aws), metrics=readers.BedrockMetrics(aws, prices["model_id"]))
         if args.command == "run":
             drill.run(args.runs)
         else:
