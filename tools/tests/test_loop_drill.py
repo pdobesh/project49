@@ -43,9 +43,8 @@ class FakeParams(ld.Parameters):
 
 
 class FakeRunner:
-    def __init__(self, clock: Clock, *, stops=("loop_detector",), tokens=(5000, 250), hangs=False, calls_seen=3,
-                 fail_start=False):
-        self.clock, self.stops, self.tokens, self.hangs, self.calls_seen, self.fail_start = clock, list(stops), tokens, hangs, calls_seen, fail_start
+    def __init__(self, clock: Clock, *, stops=("loop_detector",), tokens=(5000, 250), hangs=False, fail_start=False):
+        self.clock, self.stops, self.tokens, self.hangs, self.fail_start = clock, list(stops), tokens, hangs, fail_start
         self.started = self.stopped = 0
         self.hook_when_started: list[str] = []
         self.params: FakeParams | None = None
@@ -68,13 +67,6 @@ class FakeRunner:
 
     def stop(self, run_id):
         self.stopped += 1
-
-    def tool_calls_seen(self, run_id):
-        return self.calls_seen
-
-    def observe_refusal(self, run_id, switched_off_at):
-        return {"first_refused_tool_call_at": switched_off_at + timedelta(seconds=3.4), "tool_calls_between": 1,
-                "model_calls_after_refusal": 0, "agent_stopped_at": switched_off_at + timedelta(seconds=9)}
 
 
 def drill(tmp_path, runner=None, params=None, **kw):
@@ -188,30 +180,34 @@ def test_ctrl_c_while_waiting_leaves_the_record_pending(tmp_path):
 
 
 def test_kill_switch_record_and_cleanup(tmp_path):
-    d, _, params = drill(tmp_path)
+    d, runner, params = drill(tmp_path, runner=FakeRunner(Clock(), stops=("agent_disabled",)))
     r = d.kill_switch()
-    assert r["seconds_to_refusal"] == 3.4 and r["tool_calls_between"] == 1 and r["model_calls_after_refusal"] == 0
+    assert r["refused"] is True and r["model_calls_after_refusal"] == 3 and r["time_to_stop_seconds"] == 41.3
     assert (ld.SWITCH, ld.SWITCH_OFF) in params.log and params.values[ld.SWITCH] == ld.SWITCH_ON and params.values[ld.HOOK] == "off"
     assert len(records(tmp_path)) == 1
 
 
-def test_kill_switch_does_not_switch_off_when_the_run_never_makes_two_calls(tmp_path):
-    d, _, params = drill(tmp_path, runner=FakeRunner(Clock(), calls_seen=1))
-    with pytest.raises(ld.DrillError, match="no switch-off"):
-        d.kill_switch(wait_s=6)
-    assert (ld.SWITCH, ld.SWITCH_OFF) not in params.log and params.values[ld.HOOK] == "off" and params.values[ld.SWITCH] == ld.SWITCH_ON
+def test_the_kill_switch_is_off_longer_than_the_cache_before_the_run_starts(tmp_path):
+    d, runner, params = drill(tmp_path, runner=FakeRunner(Clock(), stops=("agent_disabled",)))
+    seen = []
+    real = runner.start
+    runner.start = lambda: (seen.append((params.values[ld.SWITCH], params.values[ld.HOOK], d.now())), real())[1]
+    r = d.kill_switch()
+    [(switch, hook, at)] = seen
+    assert (switch, hook) == (ld.SWITCH_OFF, "off") and (at - T0).total_seconds() == ld.SETTLE_S > 10
+    assert r["settle_seconds"] == ld.SETTLE_S
 
 
-def test_the_switch_goes_back_on_even_if_observing_fails(tmp_path):
+def test_the_switch_goes_back_on_even_if_the_run_fails(tmp_path):
     d, runner, params = drill(tmp_path)
-    runner.observe_refusal = lambda *a: (_ for _ in ()).throw(ld.DrillError("log unreadable"))
-    with pytest.raises(ld.DrillError):
+    runner.wait = lambda *a: (_ for _ in ()).throw(ld.DrillError("no summary"))
+    with pytest.raises(ld.DrillError, match="no summary"):
         d.kill_switch()
-    assert params.values[ld.SWITCH] == ld.SWITCH_ON and params.values[ld.HOOK] == "off"
+    assert params.values[ld.SWITCH] == ld.SWITCH_ON and params.values[ld.HOOK] == "off" and runner.stopped == 1
 
 
 def test_records_are_counted_by_the_cost_record(tmp_path):
-    d, _, _ = drill(tmp_path)
+    d, _, _ = drill(tmp_path, runner=FakeRunner(Clock(), stops=("loop_detector", "agent_disabled")))
     d.run(1)
     d.kill_switch()
     for r in records(tmp_path):
@@ -300,7 +296,7 @@ def test_the_kill_switch_without_a_summary_stops_the_session_and_leaves_the_agen
 
 
 def test_the_kill_switch_summary_after_stop_restores_the_switch(tmp_path):
-    runner = FakeRunner(Clock())
+    runner = FakeRunner(Clock(), stops=("agent_disabled",))
     real, answers = runner.wait, [None]
     runner.wait = lambda *a: answers.pop() if answers else real(*a)
     d, _, params = drill(tmp_path, runner=runner)
@@ -309,7 +305,8 @@ def test_the_kill_switch_summary_after_stop_restores_the_switch(tmp_path):
 
 
 def test_the_record_is_written_before_a_cleanup_failure(tmp_path):
-    d, _, _ = drill(tmp_path, params=FakeParams(stuck_hook=True))
+    d, _, _ = drill(tmp_path, runner=FakeRunner(Clock(), stops=("agent_disabled",)), params=FakeParams(stuck_hook=True))
+    d.params.values[ld.HOOK] = "retryable-until:1800000000"  # left on by an earlier run
     with pytest.raises(ld.DrillError, match="NOT off"):
         d.kill_switch()
     assert "drill_tokens_used" in records(tmp_path)[0]
@@ -378,19 +375,13 @@ def test_a_harness_timeout_record_survives_a_cleanup_failure(tmp_path):
     assert record["stopped_by"] == "harness_timeout" and d.used == 5250
 
 
-def test_the_kill_switch_record_names_the_stop_reason_and_model_calls(tmp_path):
-    d, _, _ = drill(tmp_path)
-    r = d.kill_switch()
-    assert r["stopped_by"] == "loop_detector" and r["model_calls"] == 4
-
-
 def test_a_kill_switch_run_without_a_refusal_is_written_and_fails(tmp_path):
-    d, runner, params = drill(tmp_path)
-    runner.observe_refusal = lambda *a: {}
+    d, _, params = drill(tmp_path)  # the loop detector stopped the run: the switch was not exercised
     with pytest.raises(ld.DrillError, match="not exercised"):
         d.kill_switch()
     [record] = records(tmp_path)
-    assert record["seconds_to_refusal"] is None
+    assert record["refused"] is False and record["model_calls_after_refusal"] is None
+    assert record["stopped_by"] == "loop_detector"
     assert params.values[ld.SWITCH] == ld.SWITCH_ON and params.values[ld.HOOK] == "off"
 
 
@@ -536,14 +527,14 @@ def test_a_run_left_open_writes_an_incomplete_record(tmp_path, command, suffix, 
     assert not ld.leaks(record) and params.values[ld.HOOK] == "off" and params.values[ld.SWITCH] == ld.SWITCH_ON
 
 
-@pytest.mark.parametrize("method", ["observe_refusal", "tool_calls_seen"])
-def test_the_kill_switch_records_the_run_when_the_runner_raises(tmp_path, method):
-    d, runner, _ = drill(tmp_path)
-    setattr(runner, method, lambda *a: (_ for _ in ()).throw(ld.DrillError("log unreadable")))
+def test_the_kill_switch_records_the_run_when_the_runner_raises(tmp_path):
+    d, runner, params = drill(tmp_path)
+    runner.wait = lambda *a: (_ for _ in ()).throw(ld.DrillError("log unreadable"))
     with pytest.raises(ld.DrillError, match="log unreadable"):
         d.kill_switch()
     [record] = records(tmp_path)
     assert record["incomplete"] is True and record["drill"] == "kill-switch"
+    assert params.values[ld.SWITCH] == ld.SWITCH_ON
 
 
 def test_a_run_whose_alarm_read_fails_keeps_its_full_record(tmp_path):
@@ -568,10 +559,7 @@ def test_a_failing_incomplete_record_never_stops_the_cleanup(tmp_path, command):
     def wait(*a):
         raise KeyboardInterrupt
 
-    def observe(*a):
-        raise KeyboardInterrupt
-
-    d.write, runner.wait, runner.observe_refusal = fail, wait, observe
+    d.write, runner.wait = fail, wait
     with pytest.raises(KeyboardInterrupt):
         d.run(1) if command == "run" else d.kill_switch()
     assert stopped == ["run1"] and params.values[ld.HOOK] == "off" and params.values[ld.SWITCH] == ld.SWITCH_ON

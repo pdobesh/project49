@@ -40,6 +40,13 @@ into the run records (PLAN.md, section 8); `below_threshold` is the expected ala
 needs `cloudwatch:DescribeAlarms`, `DescribeAlarmHistory` and `GetMetricData`; without them the reading
 is `unreadable`. A record that stays `pending` was interrupted: look in the alarm history yourself.
 
+## The kill-switch run
+
+`python -m tools.loop_drill kill-switch` does not use the hook. It switches the agent off, waits 15 s so
+that the live tool's 10 s cache of the switch is over, starts one run and records whether the tool call
+was refused, the model calls after it, the tokens and the time until the run ended. It does not measure
+how fast a running loop is stopped (PLAN.md, L3).
+
 ## Reading the hook in the tool *(Brief 7/8 code, rule for whoever writes it)*
 
 ```text
