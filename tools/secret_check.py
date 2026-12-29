@@ -26,7 +26,7 @@ import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
-from urllib.parse import unquote_plus
+from urllib.parse import unquote, unquote_plus
 
 KEY_ID = re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])")
 SECRET = re.compile(r"(?<![A-Za-z0-9/+])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])")
@@ -55,12 +55,15 @@ def load_hashes(path: Path) -> dict[str, tuple[str, str]]:
 
 def forms(line: str) -> Iterator[tuple[str, str]]:
     yield "plain", line
-    decoded = unquote_plus(line)
-    if decoded != line:
-        yield "url_decoded", decoded
+    # unquote_plus reads "+" as a space (a form-encoded query), unquote keeps it (a secret holds a literal "+").
     unescaped = line.replace("\\/", "/")
-    if unescaped != line:
-        yield "json_unescaped", unescaped
+    seen = {line}
+    for name, text in (("url_decoded", unquote_plus(line)), ("percent_decoded", unquote(line)),
+                       ("json_unescaped", unescaped), ("json_url_decoded", unquote_plus(unescaped)),
+                       ("json_percent_decoded", unquote(unescaped))):
+        if text not in seen:
+            seen.add(text)
+            yield name, text
 
 
 def candidates(text: str) -> Iterator[str]:
@@ -71,7 +74,14 @@ def candidates(text: str) -> Iterator[str]:
 def mask(line: str) -> str:
     def repl(m: re.Match[str]) -> str:
         return f"<key-shaped:{sha256(m.group(0))[:8]}>"
-    return SECRET.sub(repl, KEY_ID.sub(repl, line))
+
+    shown = SECRET.sub(repl, KEY_ID.sub(repl, line))
+    # An encoded value is not key-shaped until it is decoded: "%20AKIA..." has a "0" before the key, "%2F" and
+    # "\\/" split a secret. A line that still holds one in a decoded form is not printed: the report names its
+    # file and line.
+    if any(True for _, decoded in forms(shown) for _ in candidates(decoded)):
+        return "<line not shown: it holds an encoded key-shaped string>"
+    return shown
 
 
 def read_lines(path: Path) -> list[str]:

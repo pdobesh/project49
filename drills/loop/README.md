@@ -18,7 +18,7 @@ The statements for the operator and for the tool's role are printed by
 `terraform output -json bootstrap_statements` in `infra/drills/`. They go into the bootstrap
 templates of the Brief 8 tree (PLAN.md, section 2).
 
-## How a run uses it *(Phase 7: written and tested offline; not yet run against AWS)*
+## How a run uses it *(Phase 7: run on 2026-12-29; records in `results/loop/`)*
 
 `RuntimeRunner` in `tools/loop_drill.py` calls the agent of Brief 7 on the runtime endpoint `live`. It
 needs boto3, so run the drill with a Python that has it (Brief 7's `.venv`).
