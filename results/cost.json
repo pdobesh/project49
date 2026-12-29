@@ -62,15 +62,44 @@
     }
   ],
   "currency": "USD",
-  "drills": [],
+  "drills": [
+    {
+      "cost_usd": "0.000426",
+      "input_tokens": 5861,
+      "model_calls": 3,
+      "output_tokens": 172,
+      "record": "loop/2026-12-29T15-43-57Z-run1.json"
+    },
+    {
+      "cost_usd": "0.000439",
+      "input_tokens": 5914,
+      "model_calls": 3,
+      "output_tokens": 210,
+      "record": "loop/2026-12-29T15-45-59Z-run2.json"
+    },
+    {
+      "cost_usd": "0.000430",
+      "input_tokens": 5866,
+      "model_calls": 3,
+      "output_tokens": 186,
+      "record": "loop/2026-12-29T15-48-14Z-run3.json"
+    },
+    {
+      "cost_usd": "0.000140",
+      "input_tokens": 1849,
+      "model_calls": 1,
+      "output_tokens": 77,
+      "record": "loop/2026-12-29T16-12-35Z-killswitch.json"
+    }
+  ],
   "guardrail": null,
-  "model_calls": 1910,
-  "model_usd": "0.485642",
+  "model_calls": 1920,
+  "model_usd": "0.487077",
   "node": {
-    "cost_usd": "4.719928",
-    "hours": "42.85",
+    "cost_usd": "5.162730",
+    "hours": "46.87",
     "price_source": "Brief 1 README, eu-north-1 on-demand prices checked 2026-12-13",
-    "sessions": 6,
+    "sessions": 7,
     "usd_per_hour": {
       "gp3_30_gib": "0.0034",
       "m7i-flex.large": "0.10175",
@@ -89,5 +118,5 @@
       "output": "0.0002600000"
     }
   },
-  "total_usd": "5.205570"
+  "total_usd": "5.649807"
 }

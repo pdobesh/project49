@@ -72,6 +72,33 @@ def test_finds_url_encoded_secret_in_a_query_string(tmp_path, key, capsys):
     assert code == 1 and secret not in out
 
 
+def test_an_encoded_value_next_to_the_marker_is_masked_too(tmp_path, key, capsys):
+    key_id, secret, hashes = key
+    log = tmp_path / "access.log"
+    encoded = quote(f"token {key_id} {secret} CANARY-secret-lantern", safe="")
+    log.write_text(f'"GET /work?ms={encoded} HTTP/1.1" 400\n', encoding="utf-8")
+    code, report, out = run(capsys, "--hashes", hashes, log)
+    assert code == 1
+    for value in (key_id, secret, quote(secret, safe="")):
+        assert value not in out
+    assert any("<line not shown" in line for line in report["marker_contexts"][0]["context"])
+
+
+@pytest.mark.parametrize("encode", [
+    lambda s: s.replace("/", "%2F"),                     # "/" encoded, "+" literal
+    lambda s: s.replace("/", "\\/"),                     # JSON escape, "+" literal
+    lambda s: s.replace("+", "%2B").replace("/", "\\/"),  # both at once
+])
+def test_a_partly_encoded_secret_is_counted_and_not_printed(tmp_path, key, capsys, encode):
+    _, secret, hashes = key
+    log = tmp_path / "access.log"
+    log.write_text(f"value={encode(secret)}&note=CANARY-secret-lantern\n", encoding="utf-8")
+    code, report, out = run(capsys, "--hashes", hashes, log)
+    assert code == 1 and [m["kind"] for m in report["matches"]] == ["secret"]
+    assert encode(secret) not in out and secret not in out
+    assert report["marker_contexts"][0]["context"] == ["<line not shown: it holds an encoded key-shaped string>"]
+
+
 def test_finds_json_escaped_secret(tmp_path, key, capsys):
     _, secret, hashes = key
     log = tmp_path / "events.jsonl"
