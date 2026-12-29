@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import json
 import secrets
 import string
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -214,14 +216,84 @@ def test_records_are_counted_by_the_cost_record(tmp_path):
         assert "input_tokens" in r and "output_tokens" in r
 
 
-def test_the_runtime_adapter_is_not_wired_and_nothing_is_sent(tmp_path, capsys):
-    env = tmp_path / "local.env"
-    env.write_text("RL_ACCOUNT_ID=111122223333\nRL_REGION=eu-north-1\nRL_PROJECT_TAG_KEY=Project\nRL_PROJECT_TAG_VALUE=project43\n",
-                   encoding="utf-8")
+def test_without_a_runtime_id_nothing_is_sent(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("RL_RUNTIME_ID", raising=False)
     params = FakeParams()
-    code = ld.main(["run", "--operator-profile", "p", "--local-env", str(env), "--results", str(tmp_path)], params=params)
-    assert code == 1 and "not wired in" in capsys.readouterr().err
+    for argv in (["run", "--operator-profile", "p"], ["kill-switch", "--operator-profile", "p", "--runtime-id", "x/y"]):
+        assert ld.main([*argv, "--results", str(tmp_path)], params=params) == 1
+        assert "--runtime-id" in capsys.readouterr().err
     assert params.log == [], "not even the hook is written"
+
+
+# --- RuntimeRunner, with a fake bedrock-agentcore client ----------------------------------------------
+
+
+def answer(reason="loop_detected", stop_reason="cancelled"):
+    return {"mode": "triage", "triage": {
+        "reason": reason, "stop_reason": stop_reason, "turns": 4, "tool_calls": 3, "input_tokens": 5000,
+        "output_tokens": 250, "outcome": {"final": {"action_class": "escalate"}, "violation": reason}}}
+
+
+class FakeAgentCore:
+    def __init__(self, reply, *, block=False):
+        self.reply, self.release, self.stopped, self.calls = reply, threading.Event(), [], []
+        if not block:
+            self.release.set()
+
+    def invoke_agent_runtime(self, **kwargs):
+        self.calls.append(kwargs)
+        assert self.release.wait(5)
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return {"response": io.BytesIO(json.dumps(self.reply).encode("utf-8"))}
+
+    def stop_runtime_session(self, **kwargs):
+        self.stopped.append(kwargs["runtimeSessionId"])
+
+
+def test_runtime_runner_gives_the_summary_and_stops_the_session():
+    client = FakeAgentCore(answer())
+    runner = ld.RuntimeRunner(client, "arn:fake")
+    summary = runner.wait(runner.start(), 5)
+    assert (summary.stopped_by, summary.final_answer, summary.model_calls, summary.tool_calls) == (
+        "loop_detected", "escalate", 4, 3)
+    session = client.calls[0]["runtimeSessionId"]
+    assert len(session) >= 33 and client.stopped == [session] and client.calls[0]["qualifier"] == "live"
+    assert json.loads(client.calls[0]["payload"]) == {"mode": "triage", "alert": ld.ALERT}
+
+
+@pytest.mark.parametrize("reason,name", [
+    ("limit_tool_calls", "tool_call_limit"), ("agent_disabled", "kill_switch"), ("limit_wall_clock", "wall_clock"),
+    (None, "own_answer"), ("policy", "own_answer"), ("SECRET arn:aws:x", "unknown")])
+def test_only_reason_codes_of_the_answer_pass(reason, name):
+    runner = ld.RuntimeRunner(FakeAgentCore(answer(reason)), "arn:fake", log=lambda line: None)
+    got = runner.wait(runner.start(), 5).stopped_by
+    assert "SECRET" not in str(got) and ld.stop_name(got) == name
+
+
+def test_a_run_the_drill_stopped_gives_no_summary():
+    for reply in (RuntimeError("closed"), answer("cancelled", "error")):
+        client = FakeAgentCore(reply, block=True)
+        runner = ld.RuntimeRunner(client, "arn:fake")
+        run_id = runner.start()
+        assert runner.wait(run_id, 0.01) is None
+        runner.stop(run_id)
+        client.release.set()
+        assert runner.wait(run_id, 5) is None and len(client.stopped) == 1
+
+
+class Dropped(Exception):
+    response = None
+
+
+@pytest.mark.parametrize("reply", [
+    {"error": "config"}, {"error": "SECRET"}, RuntimeError("SECRET"), Dropped("SECRET"), answer("SECRET", "error"),
+    {"triage": {"outcome": {"violation": "gateway_error"}}}])
+def test_an_answer_without_counters_raises_without_its_text(reply):
+    runner = ld.RuntimeRunner(FakeAgentCore(reply), "arn:fake")
+    with pytest.raises(ld.DrillError) as caught:
+        runner.wait(runner.start(), 5)
+    assert "SECRET" not in str(caught.value)
 
 
 @pytest.mark.parametrize("argv", [["run"], ["kill-switch"], ["run", "--operator-profile", "p", "--runs", "99"]])

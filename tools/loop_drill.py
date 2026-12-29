@@ -1,7 +1,7 @@
 """The loop drill and the kill switch (Phase 7, MUST 7, decisions L1, L2, L3).
 
-    python -m tools.loop_drill run --runs 3 --operator-profile <profile of the drill operator>
-    python -m tools.loop_drill kill-switch --operator-profile <profile of the drill operator>
+    python -m tools.loop_drill run --runs 3 --operator-profile <operator> --runtime-id <agent runtime ID>
+    python -m tools.loop_drill kill-switch --operator-profile <operator> --runtime-id <agent runtime ID>
 
 Owner only (decision SF2). What a run does, in order:
 
@@ -30,20 +30,23 @@ not needed: the live tool reads the switch before anything else. It does not mea
 loop is stopped: a failing call repeats within seconds, and the agent's loop detector refuses the third
 one before the cache is over.
 
-What this file does not contain: the way into the agent on Runtime. `AgentRunner` is the interface
-this drill needs from Brief 6 and 7 (start a run, wait for its summary, stop the session);
-`RuntimeRunner` is where the owner wires it in. Until then `run` and `kill-switch` stop with that
-message and send nothing. The hook and the switch are SSM parameters and are written here, through the
-drill operator's profile named on the command line.
+`AgentRunner` is what the drill needs from the agent (start a run, wait for its summary, stop the
+session). `RuntimeRunner` is the way into the agent of Brief 7 on Runtime: one InvokeAgentRuntime call
+on the endpoint `live` per run, in a thread, because the call returns only when the run is over. It needs
+boto3, which is imported only there (CI never calls AWS). Only reason codes and counters of the answer
+reach a record; no text of the model and no error message does.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
+import threading
 import time
+import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -62,6 +65,12 @@ SWITCH = "/rl/agent/enabled"
 SWITCH_ON, SWITCH_OFF = "true", "false"  # String values of Brief 7 (PLAN.md, section 2); anything else is off
 HOOK_MINUTES = 15
 DEFAULT_CAP = 400_000
+ENDPOINT = "live"  # qualifier of the runtime (Brief 7, decision T7)
+ALERT = "NodeFilesystemAlmostFull"  # as Brief 7's kill-switch test
+READ_TIMEOUT_S = 180
+RUNTIME_ID = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,47}-[A-Za-z0-9]{10}")
+# The error bodies of Brief 7's agent/runtime_app.py.
+ENTRY_ERRORS = {"bad_mode", "bad_alert", "config"}
 SETTLE_S = 15  # the live tool keeps a read switch value for at most 10 s (Brief 7, KILL_SWITCH_SECONDS)
 # The limits of the agent on Runtime (Brief 7, agent/limits.py, class Limits). Its code is not in this
 # repository: change these when the deployed release changes.
@@ -116,18 +125,120 @@ class AgentRunner(Protocol):
         """Stop the runtime session of this run."""
 
 
+def reason_code(value: object) -> str | None:
+    """None, a reason code of the agent, or "unknown". Never any other text of the answer."""
+    if value is None:
+        return None
+    known = set(AGENT_REASONS) | (OWN_ANSWER - {None}) | STOPPED_BY
+    return value if isinstance(value, str) and value in known else "unknown"
+
+
+def error_code(error: BaseException) -> str:
+    """The AWS error code or the class name, never the message (it may hold the ARN). On a dropped
+    connection botocore can set `response` to None."""
+    response = getattr(error, "response", None)
+    code = response.get("Error", {}).get("Code") if isinstance(response, dict) else None
+    return code or type(error).__name__
+
+
+class _Run:
+    def __init__(self, session: str, started_at: datetime):
+        self.session, self.started_at = session, started_at
+        self.stopped_at: datetime | None = None
+        self.body: dict | None = None
+        self.error: str | None = None
+        self.stop_requested = False
+        self.done = threading.Event()
+
+
 class RuntimeRunner:
-    """The way into the agent on Runtime. Wire it to the interface of Brief 7 and set `wired = True`."""
+    """AgentRunner over InvokeAgentRuntime and StopRuntimeSession. `client` is the boto3 client
+    `bedrock-agentcore` of the drill operator."""
 
-    wired = False
+    def __init__(self, client, arn: str, *, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+                 log: Callable[[str], None] = print):
+        self.client, self.arn, self.now, self.log = client, arn, now, log
+        self.runs: dict[str, _Run] = {}
 
-    def _missing(self):
-        raise DrillError("the Runtime adapter is not wired in: implement RuntimeRunner in tools/loop_drill.py with the "
-                         "interface of Briefs 6 and 7 (PLAN.md, section 2). Nothing was sent.")
+    def start(self) -> str:
+        run_id = f"loop-{uuid.uuid4().hex[:12]}"
+        run = _Run(f"rl-triage-{run_id}-{uuid.uuid4().hex}", self.now())
+        self.runs[run_id] = run
+        threading.Thread(target=self._invoke, args=(run,), daemon=True).start()
+        return run_id
 
-    def start(self): self._missing()
-    def wait(self, run_id, timeout_s): self._missing()
-    def stop(self, run_id): self._missing()
+    def _invoke(self, run: _Run) -> None:
+        try:
+            answer = self.client.invoke_agent_runtime(
+                agentRuntimeArn=self.arn, qualifier=ENDPOINT, runtimeSessionId=run.session,
+                contentType="application/json", accept="application/json",
+                payload=json.dumps({"mode": "triage", "alert": ALERT}).encode("utf-8"))
+            body = json.loads(answer["response"].read())
+            if not isinstance(body, dict):
+                raise ValueError("not an object")
+            run.body = body
+        except Exception as error:  # noqa: BLE001
+            run.error = error_code(error)
+        finally:
+            run.stopped_at = self.now()
+            run.done.set()
+
+    def stop(self, run_id: str) -> None:
+        run = self.runs[run_id]
+        run.stop_requested = True
+        self._stop_session(run)
+
+    def _stop_session(self, run: _Run) -> None:
+        try:
+            self.client.stop_runtime_session(agentRuntimeArn=self.arn, qualifier=ENDPOINT,
+                                             runtimeSessionId=run.session)
+        except Exception as error:  # noqa: BLE001
+            code = error_code(error)
+            if code not in ("ResourceNotFoundException", "ValidationException"):  # already gone
+                raise DrillError(f"StopRuntimeSession failed ({code}), session {run.session}") from None
+
+    def wait(self, run_id: str, timeout_s: float) -> RunSummary | None:
+        run = self.runs[run_id]
+        if not run.done.wait(timeout_s):
+            return None
+        triage = (run.body or {}).get("triage")
+        # Zero counters when the model call raised, none when the gateway connection failed.
+        reliable = (isinstance(triage, dict) and triage.get("stop_reason") not in (None, "error")
+                    and "input_tokens" in triage)
+        if not reliable:
+            if run.stop_requested:
+                return None  # the drill stopped the session: no summary, so it leaves the agent off
+            if isinstance(triage, dict):
+                why = reason_code(triage.get("reason") or triage.get("outcome", {}).get("violation"))
+                raise DrillError(f"the run has no reliable token counters (reason {why})")
+            code = (run.body or {}).get("error")
+            why = run.error or (code if code in ENTRY_ERRORS else "no run in the answer")
+            raise DrillError(f"the run gave no summary: {why}")
+        summary = RunSummary(
+            started_at=run.started_at, stopped_at=run.stopped_at,  # laptop clock: includes the cold start
+            stopped_by=reason_code(triage.get("reason")), final_answer=triage["outcome"]["final"]["action_class"],
+            model_calls=triage["turns"], tool_calls=triage["tool_calls"],
+            input_tokens=triage["input_tokens"], output_tokens=triage["output_tokens"])
+        if not run.stop_requested:
+            try:
+                self._stop_session(run)  # an idle session bills until its timeout
+            except DrillError as error:
+                self.log(f"warning: {error}; stop it by hand")
+        return summary
+
+
+def runtime_runner(profile: str, region: str, account: str, runtime_id: str) -> RuntimeRunner:
+    """The runner of the real drill. The caller has checked that the profile is in `account`."""
+    try:
+        import boto3
+        from botocore.config import Config
+    except ImportError:
+        raise DrillError("boto3 is not installed for this Python: use an environment that has it "
+                         "(Brief 7's .venv). Nothing was sent.") from None
+    client = boto3.Session(profile_name=profile, region_name=region).client(
+        "bedrock-agentcore",  # one attempt: a retry would start a second run
+        config=Config(read_timeout=READ_TIMEOUT_S, retries={"total_max_attempts": 1, "mode": "standard"}))
+    return RuntimeRunner(client, f"arn:aws:bedrock-agentcore:{region}:{account}:runtime/{runtime_id}")
 
 
 class Parameters:
@@ -460,6 +571,8 @@ def main(argv: list[str] | None = None, runner: AgentRunner | None = None, param
         p.add_argument("--already-used", type=int, default=0, help="tokens used by earlier invocations of this drill (drill_tokens_used of the last record)")
         p.add_argument("--results", type=Path, default=RESULTS)
         p.add_argument("--local-env", type=Path, default=cs.LOCAL_ENV)
+        p.add_argument("--runtime-id", default=os.environ.get("RL_RUNTIME_ID"),
+                       help="ID of the agent runtime of Brief 7 (or RL_RUNTIME_ID)")
         if name == "run":
             p.add_argument("--runs", type=int, default=3)
     args = parser.parse_args(argv)
@@ -468,15 +581,16 @@ def main(argv: list[str] | None = None, runner: AgentRunner | None = None, param
             raise DrillError("needs --operator-profile (the profile that may write the two parameters)")
         if args.command == "run" and not 1 <= args.runs <= 10:
             raise DrillError("--runs must be between 1 and 10")
-        runner = runner or RuntimeRunner()
-        if not getattr(runner, "wired", True):
-            runner.start()  # raises the explanation; before anything is read or written
+        if runner is None and not RUNTIME_ID.fullmatch(args.runtime_id or ""):
+            raise DrillError("needs --runtime-id (or RL_RUNTIME_ID): the ID of the agent runtime. Nothing was sent")
         env = cs.read_local_env(args.local_env)
         aws = cs.Aws(args.operator_profile, env["RL_REGION"])
         if params is None:
             if aws.account() != env["RL_ACCOUNT_ID"]:
                 raise DrillError("the profile's account is not RL_ACCOUNT_ID of drills/local.env: nothing sent (SF1)")
             params = Parameters(aws)
+        if runner is None:  # after the account check
+            runner = runtime_runner(args.operator_profile, env["RL_REGION"], env["RL_ACCOUNT_ID"], args.runtime_id)
         prices = pricing.load()
         drill = Drill(runner, params, prices, cap=args.cap, results=args.results, already_used=args.already_used,
                       alarm=readers.TokenRateAlarm(aws), metrics=readers.BedrockMetrics(aws, prices["model_id"]))
