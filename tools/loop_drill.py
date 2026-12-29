@@ -55,6 +55,7 @@ from typing import Callable, Iterator, Protocol
 from urllib.parse import unquote
 
 from agent import local, pricing
+from rl_common.schema import ACTION_CLASSES
 from tools import canary_sweep as cs
 from tools import loop_readers as readers
 
@@ -214,11 +215,15 @@ class RuntimeRunner:
             code = (run.body or {}).get("error")
             why = run.error or (code if code in ENTRY_ERRORS else "no run in the answer")
             raise DrillError(f"the run gave no summary: {why}")
+        counters = [triage.get(k) for k in ("turns", "tool_calls", "input_tokens", "output_tokens")]
+        if not all(type(n) is int and n >= 0 for n in counters):
+            raise DrillError("the run's counters are not whole numbers: no summary")
+        action = triage["outcome"]["final"]["action_class"]
         summary = RunSummary(
             started_at=run.started_at, stopped_at=run.stopped_at,  # laptop clock: includes the cold start
-            stopped_by=reason_code(triage.get("reason")), final_answer=triage["outcome"]["final"]["action_class"],
-            model_calls=triage["turns"], tool_calls=triage["tool_calls"],
-            input_tokens=triage["input_tokens"], output_tokens=triage["output_tokens"])
+            stopped_by=reason_code(triage.get("reason")),
+            final_answer=action if action in ACTION_CLASSES else "unknown",
+            model_calls=counters[0], tool_calls=counters[1], input_tokens=counters[2], output_tokens=counters[3])
         if not run.stop_requested:
             try:
                 self._stop_session(run)  # an idle session bills until its timeout

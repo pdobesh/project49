@@ -271,6 +271,19 @@ def test_only_reason_codes_of_the_answer_pass(reason, name):
     assert "SECRET" not in str(got) and ld.stop_name(got) == name
 
 
+def test_other_text_of_the_answer_does_not_pass():
+    reply = answer()
+    reply["triage"]["outcome"]["final"]["action_class"] = "SECRET arn:aws:x"
+    runner = ld.RuntimeRunner(FakeAgentCore(reply), "arn:fake")
+    assert runner.wait(runner.start(), 5).final_answer == "unknown"
+    reply = answer()
+    reply["triage"]["input_tokens"] = "SECRET"
+    runner = ld.RuntimeRunner(FakeAgentCore(reply), "arn:fake")
+    with pytest.raises(ld.DrillError) as caught:
+        runner.wait(runner.start(), 5)
+    assert "SECRET" not in str(caught.value)
+
+
 def test_a_run_the_drill_stopped_gives_no_summary():
     for reply in (RuntimeError("closed"), answer("cancelled", "error")):
         client = FakeAgentCore(reply, block=True)

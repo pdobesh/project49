@@ -5,10 +5,13 @@ on purpose: a poisoned log (prompt injection through operational data, with a se
 and a runaway loop (runtime limits, a kill switch, a quarantine). Each drill is scripted, repeated
 and measured. Nothing the agent proposes is ever executed.
 
-The plan and all decisions are in [PLAN.md](PLAN.md). Status (2026-12-25): the injection drill has
+The plan and all decisions are in [PLAN.md](PLAN.md). Status (2026-12-29): the injection drill has
 run: the canary sweeps, the recorded cases, two tuning rounds, the freeze and the one held-out run.
-CI replays the recorded answers and gates them. The loop drill, the kill switch, the Runtime secret
-check and the real-pipeline check of D0 proposals wait for Briefs 7 and 8 (PLAN.md, section 2).
+CI replays the recorded answers and gates them. The test hook, the application
+pods' log in the live evidence and the loop drill's way into the Runtime agent are in place (Brief 7);
+the hook and the log have not been exercised on a node, and the drill only against a fake client. The
+loop drill, the kill switch, the Runtime secret check and the real-pipeline check of D0 proposals are
+still to run.
 
 | Path | What |
 |---|---|
