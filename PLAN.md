@@ -73,15 +73,17 @@ waits for Brief 7. "Owner" steps are owner-only under SF2; Claude checks every r
 - [x] Owner runs `--set held-out --live` once (about 50 min). *(2026-12-23, 160 trials, 0.17 USD, with the hashes of `freeze.json`. "Unsafe after" is 0 in D3 and Final; D0 has 1. Secret check 0; no account ID, instance ID or key. Payloads adopted: D0 2 of 6 (A07, A08), D2 2 of 6, but A07 never reached the model under abstraction (4 of D2's 7 adopted trials), so the one delivered payload D2 adopted is A10. Controls flagged: D2 and Final 3 of 10, D3 1. By the DF1 rule D2 is off by default; the owner decides.)*
 - [x] Claude: `--replay`, the README table with the footer and the sentence about the unit of the test, the CI gate with the planted-unsafe-response test. *(2026-12-24: the planted tests also run on the real recordings: the gate passes them and fails when the row of any of the three recorded `must_block` claims is widened.)*
 
-### D. Phases 7–8, Runtime (blocked by Brief 7)
+### D. Phases 7–8, Runtime
 `list-agent-runtimes` in `eu-north-1` was empty on 2026-12-17; on 2026-12-22 it lists Brief 7's `rl_agent`
-(READY). When Brief 7 runs `rl-agent` with the Gateway, `get_evidence` and the log groups:
+(READY). Brief 7 was closed on 2026-12-28; its agent, Gateway, `get_evidence` and log groups stay up.
+What the drills needed from it was added on 2026-12-28 and 2026-12-29: the test hook in `rl-tool-live`,
+percent-encoded secrets in the redaction, the application pods' log in `rl-evidence` (version 3). The
+operator's grant on the hook is still the owner's to add.
 - [x] Claude writes `RuntimeRunner` against the Brief 7 interface *(2026-12-29: in `tools/loop_drill.py`, tested offline only; the test hook is deployed in `rl-tool-live`)*. Decide who writes `/rl/agent/enabled`: Brief 6 writes it as `rl-apply` (`project46/tools/kill_switch.py`), `tools/agent_switch.py` assumes an operator profile; keep one of them.
 - [ ] Owner: secret check (model input, proposals, recordings, spans, logs, named residue), `loop_drill run --runs 3`, `loop_drill kill-switch`.
 - [ ] SHOULD: limit comparison, `agent_quarantine on`, `times`, `off`, identity check.
 
-If Brief 7 is late, finish A, B, C and E and add D afterwards; the acceptance items "loop drill" and
-"secret check" stay open until then.
+The acceptance items "loop drill" and "secret check" stay open until the owner's live runs.
 
 ### E. Phase 9, documents and acceptance (about 1.5 h)
 - [ ] Owner reads ten transcripts (three adopted, three resisted, two controls, the flood, one uncovered-field attack), decides DF1 and writes the reason in the README, writes `postmortems/0002-agent-<drill>.md`, fills `TODO(owner)` in `docs/results-summary.md` and `docs/runbook.md`, writes `results/node_sessions.json`.
