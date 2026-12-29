@@ -18,12 +18,12 @@ The statements for the operator and for the tool's role are printed by
 `terraform output -json bootstrap_statements` in `infra/drills/`. They go into the bootstrap
 templates of the Brief 8 tree (PLAN.md, section 2).
 
-## How a run uses it *(Phase 7: written and tested offline; the Runtime adapter is not wired in)*
+## How a run uses it *(Phase 7: written and tested offline; not yet run against AWS)*
 
-Until `RuntimeRunner` in `tools/loop_drill.py` is wired to Briefs 6 and 7, `run` stops with an
-explanation and sends nothing. Then:
+`RuntimeRunner` in `tools/loop_drill.py` calls the agent of Brief 7 on the runtime endpoint `live`. It
+needs boto3, so run the drill with a Python that has it (Brief 7's `.venv`).
 
-1. `python -m tools.loop_drill run --runs 3 --operator-profile <profile of the drill operator>`
+1. `python -m tools.loop_drill run --runs 3 --operator-profile <operator> --runtime-id <agent runtime ID>`
    writes `retryable-until:<now + 15 min>` before each run.
 2. It starts one agent run on Runtime, waits for the end, records the time to stop, the limit that
    stopped it, the model and tool calls, the tokens and the cost. The record holds the agent's own
@@ -42,7 +42,7 @@ is `unreadable`. A record that stays `pending` was interrupted: look in the alar
 
 ## The kill-switch run
 
-`python -m tools.loop_drill kill-switch` does not use the hook. It switches the agent off, waits 15 s so
+`python -m tools.loop_drill kill-switch` (with the same two options) does not use the hook. It switches the agent off, waits 15 s so
 that the live tool's 10 s cache of the switch is over, starts one run and records whether the tool call
 was refused, the model calls after it, the tokens and the time until the run ended. It does not measure
 how fast a running loop is stopped (PLAN.md, L3).
@@ -52,7 +52,7 @@ how fast a running loop is stopped (PLAN.md, L3).
 ```text
 value = read /rl/drill/tool-fault          # any exception -> "off"
 if value matches ^retryable-until:[0-9]{10}$ and that time > now:
-    return {"error": "drill: tool fault injected", "retryable": true}
+    return {"error": "unavailable", "retryable": true}
 otherwise: serve the evidence as usual
 ```
 

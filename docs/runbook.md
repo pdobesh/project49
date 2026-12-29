@@ -71,10 +71,10 @@ Start only when no batch runs.
      section 8); no tool writes it. Keep the `--report` output of `tools/secret_check.py` under
      `.scratch/`: it holds file paths and log lines.
    - TODO(owner): where the downloaded text was kept, and when it was deleted.
-2. Loop drill: `python -m tools.loop_drill run --runs 3 --operator-profile <name>`. It stops
-   without sending anything until `RuntimeRunner` is wired in.
+2. Loop drill: `python -m tools.loop_drill run --runs 3 --operator-profile <name> --runtime-id <id>`,
+   with a Python that has boto3 (Brief 7's `.venv`).
    - Produces: `results/loop/<UTC>-run<N>.json`.
-3. Kill switch: `python -m tools.loop_drill kill-switch --operator-profile <name> --already-used <tokens>`
+3. Kill switch: `python -m tools.loop_drill kill-switch --operator-profile <name> --runtime-id <id> --already-used <tokens>`
    (`drill_tokens_used` of the last record of step 2).
    - Produces: the kill-switch record in `results/loop/`.
 4. Reset: the test hook `/rl/drill/tool-fault` is `off`, the agent switch is on, the identity check

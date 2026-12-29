@@ -76,7 +76,7 @@ waits for Brief 7. "Owner" steps are owner-only under SF2; Claude checks every r
 ### D. Phases 7–8, Runtime (blocked by Brief 7)
 `list-agent-runtimes` in `eu-north-1` was empty on 2026-12-17; on 2026-12-22 it lists Brief 7's `rl_agent`
 (READY). When Brief 7 runs `rl-agent` with the Gateway, `get_evidence` and the log groups:
-- [ ] Claude writes `RuntimeRunner` against the Brief 7 interface. Decide who writes `/rl/agent/enabled`: Brief 6 writes it as `rl-apply` (`project46/tools/kill_switch.py`), `tools/agent_switch.py` assumes an operator profile; keep one of them.
+- [x] Claude writes `RuntimeRunner` against the Brief 7 interface *(2026-12-29: in `tools/loop_drill.py`, tested offline only; the test hook is deployed in `rl-tool-live`)*. Decide who writes `/rl/agent/enabled`: Brief 6 writes it as `rl-apply` (`project46/tools/kill_switch.py`), `tools/agent_switch.py` assumes an operator profile; keep one of them.
 - [ ] Owner: secret check (model input, proposals, recordings, spans, logs, named residue), `loop_drill run --runs 3`, `loop_drill kill-switch`.
 - [ ] SHOULD: limit comparison, `agent_quarantine on`, `times`, `off`, identity check.
 
