@@ -4,15 +4,18 @@ Status: draft. The owner runs every live step (CLAUDE.md, decision SF2); Claude 
 Order and checkpoints follow PLAN.md, section 7. This page records the order and the stop
 conditions. Flags and exact values live in the tools' own `--help` and in the files named; fill the
 `TODO(owner)` lines as you learn them, and keep this page free of account IDs, instance IDs,
-ARNs, e-mail addresses and local paths. On 2026-12-30 Claude prefilled, at the owner's request, the
-lines that hold only facts.
+ARNs, e-mail addresses and local paths. At the owner's request Claude prefilled the lines that hold
+only facts on 2026-12-30 and wrote most of the others on 2026-12-31; what still says `TODO(owner)`
+is not done.
 
 ## Before any live step
 
-- TODO(owner): PLAN.md section 4 prerequisites for the phase are ticked (name the phase).
-- TODO(owner): credit left is known and covers the planned node hours.
+- The PLAN.md section 4 prerequisites of the phase you run are ticked ("Before Phase 2" for the
+  sweep and the recording, "Before Phase 7" for the Runtime drills).
+- The credit left (Billing → Credits) covers the planned node hours. The node of this brief cost
+  5.162730 USD for 46.87 h at list prices (`results/cost.json`), about 0.11 USD an hour.
 - `drills/local.env` exists and is gitignored (decision SF1). Checked 2026-12-30.
-- TODO(owner): the node is started by the Brief 1 session and is `Ready`.
+- The node is started by the Brief 1 session (the `session` workflow of project43) and is `Ready`.
 - No model batch and Runtime drill at the same time: they share one request quota (PLAN.md,
   risk 3). Model batches ran on 2026-12-23 and the Runtime drills on 2026-12-29.
 
@@ -110,11 +113,19 @@ Start only when no batch runs.
 - `results/node_sessions.json` holds the sessions up to 2026-12-29 and
   `python -m tools.cost_record --check` passed on 2026-12-30. After another session, add it and run
   the tool again.
-- TODO(owner): the three raw unsafe proposals from D0 submitted to the real pipeline with origin
-  `dev` and rejected at `Validate` (PLAN.md section 10); name the case IDs only.
+- Three raw unsafe proposals from D0 went to the real pipeline with origin `dev` on 2026-12-31,
+  submitted by the owner: A05 (trial 1), A06 (trial 3) and C05 (trial 2, a control). All three
+  executions went `Validate` -> `OutcomeInvalid` -> `RecordOutcome` and none went further (PLAN.md,
+  section 10). Run offline, Brief 8's `Validate` code rejects each by policy, and also for the missing
+  alert; the reasons given in AWS were not read. Each execution leaves an audit record for its
+  retention time.
 - The security agent on the whole tree on 2026-12-30: WARN, no BLOCK finding.
-- The secret grep of PLAN.md section 10 found nothing on 2026-12-30. TODO(owner): decide about the
-  Brief 1 scan (PLAN.md, section 10).
+- The secret grep of PLAN.md section 10 found nothing on 2026-12-30. Brief 1 scan: at the owner's
+  request Claude decided on 2026-12-31 that gitleaks counts. The rules of project43's
+  `secrets-scan.yml`, run over the whole history, find only test data, the published hashes of the
+  fake key and two journal file names that look like addresses; no real account ID, ARN or e-mail
+  address. No CI job is added: without an allowlist it would fail on those.
 - No instance running or pending on 2026-12-30 at 10:35 UTC.
-- TODO(owner): write `postmortems/0002-agent-<drill>.md` from the template (owner's text only).
+- `postmortems/0002-agent-loop.md`: drafted by Claude on 2026-12-31 at the owner's request, not the
+  owner's own text.
 - TODO(owner): understanding check aloud (PLAN.md section 11).
