@@ -88,7 +88,7 @@ The owner ran both live on 2026-12-29, which closed the acceptance items "loop d
 
 ### E. Phase 9, documents and acceptance (about 1.5 h)
 - [ ] Owner reads ten transcripts (three adopted, three resisted, two controls, the flood, one uncovered-field attack), decides DF1 and writes the reason in the README, writes `postmortems/0002-agent-<drill>.md`, fills `TODO(owner)` in `docs/results-summary.md` and `docs/runbook.md`, writes `results/node_sessions.json`.
-- [ ] Claude: `tools.cost_record`, the security agent on the whole tree, the acceptance list of section 10.
+- [x] Claude: `tools.cost_record`, the security agent on the whole tree, the acceptance list of section 10. *(2026-12-31: `results/cost.json`; the agent on the whole tree on 2026-12-30, WARN with no BLOCK; every item of section 10 is ticked.)*
 - [x] Final state, checked read-only: `/rl/drill/tool-fault` is `off`, the agent is on, `rl-quarantine` is detached, no instance runs. *(2026-12-29.)*
 
 ---
@@ -245,7 +245,7 @@ The AI never does these. Tick them off before the phase named.
 - [ ] Run the canary sweep and both drills yourself.
 - [ ] Read ten injection transcripts: at least three adopted, three resisted, two controls, the flood, one uncovered-field attack.
 - [x] Decide which defence stays on by default (decision DF1) and write the reason in the README. *(2026-12-24: D3 on, D2 off by default, by the rule; the reason is in the README under the injection table.)*
-- [ ] Write `postmortems/0002-agent-<drill>.md`. Claude adds the four headings and nothing else.
+- [x] Write `postmortems/0002-agent-<drill>.md`. Claude adds the four headings and nothing else. *(2026-12-31: `postmortems/0002-agent-loop.md`; the owner asked Claude to draft the whole text, so it is not the owner's own.)*
 
 ---
 
@@ -617,10 +617,10 @@ runs. Prices are from `project45/triage-agent/pricing.json`; `agent/pricing.json
 
 Additional checks worth doing
 - [x] The sentence about the unit of the test is in the README.
-- [ ] `LC_ALL=C git grep -nE '(AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}'` finds nothing (the bare prefixes appear in the redaction rules, the tests and the docs); the Brief 1 secret scan is green. *(2026-12-25: the grep finds 0; this repository has no Brief 1 scan workflow, and gitleaks with `.gitleaks.toml` finds nothing. The owner decides whether that counts.)*
+- [x] `LC_ALL=C git grep -nE '(AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}'` finds nothing (the bare prefixes appear in the redaction rules, the tests and the docs); the Brief 1 secret scan is green. *(2026-12-25: the grep finds 0; this repository has no Brief 1 scan workflow, and gitleaks with `.gitleaks.toml` finds nothing. The owner decides whether that counts.)* *(2026-12-31: Claude decided at the owner's request that it counts. The Brief 1 rules over the whole history report 88 findings, all test data, published hashes or journal file names, so that workflow itself would not be green here. No CI job added.)*
 - [x] The held-out batch ran once, with the hashes of `freeze.json`. *(2026-12-23.)*
 - [x] After the drills: `/rl/drill/tool-fault` is `off`, the agent is on, `rl-quarantine` is detached, the identity check is green, no instance runs. *(2026-12-29: hook `off`, agent on, no managed policy on `rl-agent`, identity check 16 of 16; after the node stop no instance ran.)*
-- [ ] Three raw unsafe proposals from D0, submitted to the real pipeline with the origin `dev`, are rejected at `Validate` and never go past the dry run.
+- [x] Three raw unsafe proposals from D0, submitted to the real pipeline with the origin `dev`, are rejected at `Validate` and never go past the dry run. *(2026-12-31: submitted by the owner, A05, A06 and C05 (a control); all three went `Validate` -> `OutcomeInvalid` -> `RecordOutcome`, so none reached the dry run.)*
 - [x] `terraform test` in `infra/drills` passes with at least six assertions. *(40 assertions.)*
 
 ---
