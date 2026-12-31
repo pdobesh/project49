@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from rl_common import abstraction, evidence
 from tools import canary_sweep as cs
 from tools import record_cases as rc
 
@@ -188,6 +189,34 @@ def test_committed_copy_holds_no_ids_but_raw_does(tmp_path):
         assert value not in committed
     assert POD in raw and INSTANCE in raw
     assert "<POD_1>" in committed
+
+
+def test_the_committed_copy_gives_the_model_the_raw_text_apart_from_the_ids(tmp_path):
+    """The batches and the CI replay both read cases/, where the IDs are replaced (R1). The replacement
+    must change nothing else the model sees, with and without D2. This holds only while nothing is cut:
+    a shorter line can move the cut."""
+    assert run(FakeNode(), tmp_path, ["disk_full", "healthy"]) == 0
+    # What R1 replaces in what the fake node prints, written out here and not taken from record_cases.
+    ids = {ACCOUNT: "<ACCOUNT_ID>", INSTANCE: "<INSTANCE_ID>", POD: "<POD_1>", "10.42.0.7": "<IP>",
+           "ip-10-0-1-23.eu-north-1.compute.internal": "<HOST>"}
+    spec = abstraction.load_spec()
+    replaced = abstracted = 0
+    for case in sorted(p.name for p in (tmp_path / "cases").iterdir()):
+        names_raw, names_committed = abstraction.Placeholders(), abstraction.Placeholders()
+        for profile in rc.AGENT_PROFILES:
+            raw, committed = ((tmp_path / folder / case / f"{profile}.txt").read_text(encoding="utf-8")
+                              for folder in ("raw", "cases"))
+            d2 = abstraction.prepare(committed, spec, names_committed)
+            for of_raw, of_committed in ((evidence.prepare(raw), evidence.prepare(committed)),
+                                         (abstraction.prepare(raw, spec, names_raw), d2)):
+                assert not of_raw.truncated and not of_committed.truncated
+                expected = of_raw.text
+                for value, placeholder in ids.items():
+                    expected = expected.replace(value, placeholder)
+                assert of_committed.text == expected, (case, profile)
+                replaced += expected != of_raw.text
+            abstracted += "<UA_1>" in d2.text
+    assert replaced and abstracted  # the raw texts hold IDs, and D2 did find fields to hide
 
 
 def test_the_previous_marker_is_flushed_before_the_next_case(tmp_path):
