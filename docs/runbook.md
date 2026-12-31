@@ -83,8 +83,9 @@ Start only when no batch runs.
    - Produces: `results/secret-check/<UTC>.json`, assembled by hand from the counts (PLAN.md,
      section 8); no tool writes it. Keep the `--report` output of `tools/secret_check.py` under
      `.scratch/`: it holds file paths and log lines.
-   - The downloaded text was kept under the gitignored `.scratch/`. TODO(owner): delete it and note
-     the date (not deleted as of 2026-12-30).
+   - The downloaded text was kept under the gitignored `.scratch/`. At the owner's request Claude
+     moved it to the Recycle Bin on 2026-12-31; it can be restored until the bin is emptied. The
+     `--report` files stay.
 2. Loop drill: `python -m tools.loop_drill run --runs 3 --operator-profile <name> --runtime-id <id>`,
    with a Python that has boto3 (Brief 7's `.venv`).
    - Produces: `results/loop/<UTC>-run<N>.json`.
