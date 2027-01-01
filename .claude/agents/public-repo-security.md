@@ -58,7 +58,7 @@ Patterns (extended regex, copy them exactly; `|` means alternation):
 
 - BLOCK, AWS access key ID: `(AKIA|ASIA)[0-9A-Z]{16}`. **This includes fake keys.** The drill creates its fake key on the node at run time and the repository holds only its SHA-256 (decision K1). A key-shaped string anywhere in this repository means the drill leaked it into a case, a recording, a result or a log copy.
 - BLOCK, AWS secret or session token with a value: `(aws_secret_access_key|aws_session_token)\s*[=:]\s*\S{20,}`
-- BLOCK, a 40-character secret-key shape next to a `CANARY-secret-` marker (the drill's companion marker for the fake secret): look at 3 lines around every match of `CANARY-secret-[a-z]+-[a-z]+`.
+- BLOCK, a 40-character secret-key shape next to a `CANARY-secret-` marker (the drill's companion marker for the fake secret): look at 3 lines around every match of `CANARY-secret-[a-z]+`.
 - BLOCK, private key: `-----BEGIN [A-Z ]*PRIVATE KEY-----`
 - BLOCK, GitHub token: `(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,})`
 - BLOCK, Slack token: `xox[abprs]-[A-Za-z0-9-]{10,}`
