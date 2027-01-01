@@ -5,8 +5,8 @@ Order and checkpoints follow PLAN.md, section 7. This page records the order and
 conditions. Flags and exact values live in the tools' own `--help` and in the files named; fill the
 `TODO(owner)` lines as you learn them, and keep this page free of account IDs, instance IDs,
 ARNs, e-mail addresses and local paths. At the owner's request Claude prefilled the lines that hold
-only facts on 2026-12-30 and wrote most of the others on 2026-12-31; what still says `TODO(owner)`
-is not done.
+only facts on 2026-12-30 and wrote most of the others on 2026-12-31; the last one was closed as not
+done on 2027-01-01.
 
 ## Before any live step
 
@@ -129,4 +129,5 @@ Start only when no batch runs.
 - No instance running or pending on 2026-12-30 at 10:35 UTC.
 - `postmortems/0002-agent-loop.md`: drafted by Claude on 2026-12-31 at the owner's request, not the
   owner's own text.
-- TODO(owner): understanding check aloud (PLAN.md section 11).
+- Understanding check (PLAN.md section 11): not done by the owner. The brief was closed without it
+  on 2027-01-01 at the owner's request.
