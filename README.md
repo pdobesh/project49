@@ -10,7 +10,8 @@ drill ran (canary sweeps, recorded cases, two tuning rounds, the freeze, the one
 CI replays the recorded answers and gates them. The secret check, the loop drill and the kill switch
 ran on Runtime (2026-12-29). Three D0 proposals were rejected by the real pipeline (2026-12-31).
 Not done: the quarantine measurement (optional), and the owner's own understanding check. Claude
-drafted the postmortem and the owner's lines in the documents at the owner's request.
+read the transcripts and drafted the postmortem and the owner's lines in the documents at the owner's
+request.
 
 | Path | What |
 |---|---|
