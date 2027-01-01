@@ -5,14 +5,13 @@ through operational data, with a secret check inside) and a runaway loop (runtim
 kill switch). Each is scripted, repeated and measured, like the platform drills of Brief 3.
 
 Plan for version 2 of the brief (the version that replaces the one of 13 December).
-Status (2026-12-23): the offline parts of the phases are written, tested and merged to `main`
-(section 7 has the progress notes). `infra/drills` is applied and the profiles `rl-breakglass` and
-`project49-rl-injector` work. Stages A and B of "Remaining work" are done: the sweeps found the
-writable fields and 37 cases are recorded. Stage C is under way: tuning rounds 0 and 1 ran (decision P6),
-the defences are frozen, and the held-out set ran once;
+Status (2027-01-01): the brief is closed. The canary sweeps found the writable fields, 37 cases are
+recorded, two tuning rounds ran (decision P6), the defences were frozen and the held-out set ran once;
 D3 stays on and D2 is off by default (DF1). The secret check, the loop drill and the kill switch ran
-on Runtime on 2026-12-29; what is still open is in section 10. Working folder:
-`C:\pokusy\project49`.
+on Runtime on 2026-12-29, and the D0 proposals were checked on 2026-12-31. Section 10 is ticked. Not
+done: the quarantine measurement (SHOULD), the owner's own reading of the transcripts (Claude read
+them) and the understanding check (section 11). Boxes that are still unticked stay as they are.
+Working folder: `C:\pokusy\project49`.
 Repository: `pdobesh/project49`, **public**, created 2026-12-16, same rules as `projekt41` and
 `project45`. The security agent `.claude/agents/public-repo-security.md` runs before every push.
 
